@@ -1,9 +1,12 @@
 ### Basic settings
-cmake_minimum_required (VERSION 2.8.12)
+#cmake_minimum_required (VERSION 2.8.12)
 
+
+#set(CMAKE_Fortran_COMPILER "gfortran")
 ### Define the project
 # project(hdf5_tools)
-enable_language(Fortran)
+#enable_language(Fortran)
+
 
 ### Set compiler flags
 if (CMAKE_Fortran_COMPILER_ID MATCHES "GNU")

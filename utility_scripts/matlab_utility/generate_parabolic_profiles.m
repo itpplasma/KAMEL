@@ -1,6 +1,5 @@
 function generate_parabolic_profiles(path, q0, n0, Te0, Ti0, Vz0, Er0, Vth0, rmin, rmax, num, a, const)
-
-	if (nargin < 14 || isempty(const))
+	if (nargin < 13 && isempty(const))
 		const = '';	
 	end
 
@@ -15,6 +14,7 @@ function generate_parabolic_profiles(path, q0, n0, Te0, Ti0, Vz0, Er0, Vth0, rmi
 	q  = -(1.05 + q0 .* r.^2/a^2);
 
 	if ~strcmp(const,'')
+		disp(['profile ', const, ' is set constant'])
 		eval([const '=' const '0 .* ones(size(r));'])
 	end
 

@@ -7,14 +7,13 @@ module time_evolution
 
     implicit none
 
-    logical :: flag_run_time_evolution !Added by Philipp Ulbl 12.05.2020
     logical :: br_stopping ! trigger Br stopping criterion
     logical :: discr_reached = .false. ! variable to say if discrepancy to linear regression
     logical :: scratch
 
     integer :: Nstorage
     integer :: ramp_up_mode !> control ramp up mode of the RMP coil current amplitude
-    integer :: save_prof_time_step ! added by Markus Markl 11.03.2021
+    integer :: save_prof_time_step
     integer :: iexit ! used for ramp-up skipping of saving
     integer :: ramp_up_down = 0 !> used in hysteresis mode, tells if ramp-up (0) or ramp-down (1)
     integer :: timeIndex
@@ -24,7 +23,7 @@ module time_evolution
     DOUBLE PRECISION :: br_predicted
 
     double precision :: tmax_factor!, antenna_factor
-    double precision :: stop_time_step !Added by Philipp Ulbl 13.05.2020
+    double precision :: stop_time_step
     double precision :: timstep_min
     DOUBLE PRECISION :: t_max_ramp_up = 1e-2 !> 10ms ramp up until antenna_factor_max is reached
     double precision :: timstep
@@ -743,92 +742,6 @@ module time_evolution
         CALL h5_deinit()
 
     end subroutine
-
-
-
-    !@> brief Check if discrepancy between penetration ratio and linear extrapolation exceeds critical value
-    !> author> Markus Markl
-    !> created 13.03.2023
-    !subroutine checkIfLinearDiscrepancyOfPenRatioReachedParamScan
-
-        !use paramscan_mod, only: fac_n, fac_Te, fac_Ti, fac_vz, ifac_n, ifac_Te, &
-                                !ifac_Ti, ifac_vz
-        !implicit none
-        !! Stopping by linear regression of Br_abs_res
-        !!
-        !! Calculate br_beta from br_abs_res = br_beta * br_abs_time, which is
-        !! essentially the slope of the curve. It is assumed that the curve
-        !! intersects the y axis at 0. The slope is then used to calculate
-        !! the "predicted" value for br_abs, which is compared to the actual
-        !! value thereof. If the discrepancy becomes too big, the program is
-        !! stopped.
-        !!
-        !if (timeIndex .gt. 50 .and. .not. discr_reached) then
-            !! calculate beta only once
-            !if (br_beta .eq. 0) then
-                !! Calculate slope from the data until this time step. (Simple linear regression algorithm)
-                !br_beta = sum(br_abs(3:timeIndex)*br_abs_time(3:timeIndex))/sum(br_abs_time(1:timeIndex)**2)
-                !write(*,*) 'br_beta = ', br_beta
-            !end if
-            !! calculate the from the linear regression predicted value of Br_abs
-            !br_predicted = br_beta*br_abs_time(timeIndex)
-            !write(*,*) "Delta = ", abs(br_abs(timeIndex) - br_predicted)
-            !if (abs(br_abs(timeIndex) - br_predicted) .gt. 0.1) then
-                !write(*,*) 'discrepancy to linearly predicted value of Br_abs_res > delta'
-                !if (modulo(timeIndex, save_prof_time_step) .ne. 0) then
-                    !if (suppression_mode .eqv. .false.) then
-                        !CALL write_fields_currs_transp_coefs_to_h5
-                    !end if
-                !end if
-                !if (suppression_mode .eqv. .false.) then
-                    !CALL write_kin_prof_data_to_disk(timeIndex)
-                !end if
-                !if (br_stopping) then
-                    !! Write the cause of the stopping into the hdf5 file
-                    !CALL h5_init()
-                    !CALL h5_open_rw(path2out, h5_id)
-                    !CALL h5_add_string(h5_id, trim(h5_mode_groupname)// &
-                        !'/stopping_criterion', 'discrepancy to linearly predicted value of Br_abs_res > delta')
-                    !CALL h5_add_double_0(h5_id, trim(h5_mode_groupname)//'/br_beta', br_beta, &
-                        !'linear slope of br', 'G/s')
-                    !CALL h5_close(h5_id)
-                    !CALL h5_deinit()
-
-                    !if (paramscan) then
-                        !if (ifac_n + ifac_Te + ifac_Ti + ifac_vz .eq. size(fac_n) + &
-                            !size(fac_Ti) + size(fac_Te) + size(fac_vz)) then
-                            !CALL MPI_finalize(ierror);
-                            !stop
-                        !else
-                        !! if it is not the last scan, skip the rest of the
-                        !! code and continue with the next loop iteration
-                        !!call deallocate_wave_code_data()
-                        !write(*,*) 'not last scan; will end time evolution of this parameter choice'
-                        !iexit = 1
-                        !end if
-                    !else
-                        !if (debug_mode) write(*,*) "Debug: Write br_time _data"
-                        !CALL write_br_dqle22_time_data!, br_abs_time, br_abs_antenna_factor, br_abs, dqle22_res_time)
-                        !CALL MPI_finalize(ierror);
-                        !write(*,*) 'stop'
-                        !stop
-                    !end if
-                !else
-                    !! Write the info into the hdf5 file
-                    !CALL h5_init()
-                    !CALL h5_open_rw(path2out, h5_id)
-                    !CALL h5_add_string(h5_id, trim(h5_mode_groupname)// &
-                        !'/info', 'discrepancy to linearly predicted value of Br_abs_res > delta')
-                    !CALL h5_add_double_1(h5_id, trim(h5_mode_groupname)// &
-                        !'/discrep_time', (/timeIndex*1.d0, time/), (/1/), (/2/))
-                    !CALL h5_close(h5_id)
-                    !CALL h5_deinit()
-                    !discr_reached = .true.
-                !end if
-            !end if
-        !end if
-
-    !end subroutine
 
 
     !> @brief subroutine write_kin_prof_data_to_disk(timeIndex). Writes the profile data to hdf5 files. 

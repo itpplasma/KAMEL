@@ -2,8 +2,7 @@ subroutine det_balance_eqs_source_terms
     
     ! calculates source terms in the balance equations. Is determined by assuming steady state.
 
-    use grid_mod, only : y,dery,dery_equisource &
-                    , nbaleqs,neqset,iboutype,npoic
+    use grid_mod, only : y,dery,dery_equisource, nbaleqs,neqset,iboutype,npoic
     use plasma_parameters, only: params
 
     use control_mod, only: iwrite, ihdf5IO, diagnostics_output, debug_mode, irf

@@ -1,4 +1,4 @@
-module gauss_quad
+module electrostatic_integrals
 
     use KIM_kinds, only: dp
 
@@ -133,4 +133,4 @@ module gauss_quad
         end do
     end subroutine compute_nodes_weights
 
-end module gauss_quad
+end module electrostatic_integrals

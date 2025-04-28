@@ -1,4 +1,4 @@
-module gauss_quad
+module electrostatic_integrals
 
     use KIM_kinds, only: dp
 
@@ -27,24 +27,14 @@ module gauss_quad
     subroutine gauss_integrate_B0(int_B, a, b, result, gauss_conf)
 
         use KIM_kinds, only: dp
-        use reduced_integrands, only: int_B0_t
+        use electrostatic_integrands, only: int_B0_rho_phi_t
 
         implicit none
-
-        ! Integrates function f over [a, b] using Gauss-Legendre quadrature
-        !interface
-            !function f(x) result(val)
-                !use KIM_kinds, only: dp
-                !implicit none
-                !real(dp), intent(in) :: x
-                !real(dp) :: val
-            !end function f
-        !end interface
 
         real(dp), intent(in) :: a, b
         type(gauss_config_t), intent(in) :: gauss_conf
         real(dp), intent(out) :: result
-        type(int_B0_t), intent(in) :: int_B
+        type(int_B0_rho_phi_t), intent(in) :: int_B
 
         integer :: i
         real(dp) :: xm, xr
@@ -63,13 +53,13 @@ module gauss_quad
     subroutine gauss_integrate_B1(int_B1, result, gauss_conf)
 
         use KIM_kinds, only: dp
-        use reduced_integrands, only: int_B1_t
+        use electrostatic_integrands, only: int_B1_rho_phi_t
         use grid, only: xl_grid
         use constants, only: pi
 
         implicit none
 
-        class(int_B1_t), intent(in) :: int_B1
+        class(int_B1_rho_phi_t), intent(in) :: int_B1
 
         type(gauss_config_t), intent(in) :: gauss_conf
         real(dp), intent(out) :: result
@@ -81,17 +71,17 @@ module gauss_quad
             theta_mapped = 0.5d0 * (pi * gauss_conf%x(i) + pi)
 
             do j=1,gauss_conf%n ! xp 
-                xp_mapped = 0.5d0 * ((xl_grid%xb(int_B1%lp+1) - xl_grid%xb(int_B1%lp-1)) * gauss_conf%x(j) + &
-                    xl_grid%xb(int_B1%lp+1) + xl_grid%xb(int_B1%lp-1))
+                xp_mapped = 0.5d0 * ((int_B1%xlpp1 - int_B1%xlpm1) * gauss_conf%x(j) + &
+                    int_B1%xlpp1 + int_B1%xlpm1)
 
                 do k=1,gauss_conf%n !x
-                    x_mapped = 0.5d0 * ((xl_grid%xb(int_B1%l+1) - xl_grid%xb(int_B1%l-1)) * gauss_conf%x(k) + &
-                        xl_grid%xb(int_B1%l+1) + xl_grid%xb(int_B1%l-1))
+                    x_mapped = 0.5d0 * ((int_B1%xlp1 - int_B1%xlm1) * gauss_conf%x(j) + &
+                        int_B1%xlp1 + int_B1%xlm1)
 
                     result = result + gauss_conf%w(i) * gauss_conf%w(j) * gauss_conf%w(k) &
                         * int_B1%f(x_mapped, xp_mapped, theta_mapped) &
-                        * pi * (xl_grid%xb(int_B1%l+1) - xl_grid%xb(int_B1%l-1)) & ! normalization due to integral range shift
-                        * (xl_grid%xb(int_B1%lp+1) - xl_grid%xb(int_B1%lp-1)) / 8.0d0
+                        * pi * (int_B1%xlp1 - int_B1%xlm1) & ! normalization due to integral range shift
+                        * (int_B1%xlpp1 - int_B1%xlpm1) / 8.0d0
                 end do
             end do
         end do
@@ -143,4 +133,4 @@ module gauss_quad
         end do
     end subroutine compute_nodes_weights
 
-end module gauss_quad
+end module electrostatic_integrals

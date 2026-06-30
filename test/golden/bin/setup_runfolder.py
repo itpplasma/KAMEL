@@ -141,3 +141,23 @@ def get_output_hdf5_path(runfolder: Path) -> Path:
     if not output_file.exists():
         raise FileNotFoundError(f"Output file not found: {output_file}")
     return output_file
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Generate a QL-Balance synthetic runfolder (profiles + "
+        "balance_conf.nml + an internal KiLCA run) in the given directory. "
+        "Used as the golden-record prepare hook."
+    )
+    parser.add_argument("run_path", help="directory to populate (must already exist)")
+    parser.add_argument(
+        "--nml-template",
+        dest="nml_template",
+        default="",
+        help="balance_conf.nml template matching this build's binary "
+        "(empty -> the build's own source-tree default)",
+    )
+    args = parser.parse_args()
+    setup_runfolder(args.run_path, args.nml_template)

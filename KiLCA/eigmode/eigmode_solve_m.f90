@@ -7,34 +7,34 @@
 !>                          fortnum_multiroot_hybrid, with an optional winding
 !>                          number sanity check (calc_circle_integral/inv_det).
 !>   loop_over_frequences - brute-force 2D (re f, im f) determinant table dump.
-!>   find_eigmodes        - reliable zeros search driving the vendored ZerSol
-!>                          C++ library through its extern "C" wrapper
-!>                          (zersolc.h); the templated zerosolver.hpp stays C++.
+!>   find_eigmodes        - all zeros inside the frequency rectangle via
+!>                          kilca_eigmode_region_m (fortnum
+!>                          complex_region_roots, argument principle).
 !>
 !> The shared determinant evaluation (the oracle's eval_det and templated
 !> determinant<T>, near-identical bodies) lives in compute_det; the two
-!> callback ABIs (fortnum_vector_fn and ZerSol's complex_function) are thin
-!> bind(C) shims over eval_determinant_core.
+!> callback ABIs (fortnum_vector_fn and fortnum's complex_root_fn_t) are thin
+!> shims over eval_determinant_core.
 module kilca_eigmode_solve_m
     use kilca_legacy_interfaces_m, only: clear_all_data_in_mode_data_module
-    use, intrinsic :: iso_c_binding, only: c_int, c_double, c_double_complex, &
-        c_intptr_t, c_ptr, c_funptr, c_char, c_null_char, c_loc, c_funloc, &
-        c_f_pointer, c_null_funptr
+    use, intrinsic :: iso_c_binding, only: c_int, c_double, c_intptr_t, c_ptr, &
+        c_funptr, c_loc, c_funloc, c_f_pointer
     use, intrinsic :: iso_fortran_env, only: output_unit
     use constants, only: dp, pi, im
     use eigmode_sett_data, only: es_fname => fname, es_rdim => rdim, &
         es_idim => idim, es_rfmin => rfmin, es_rfmax => rfmax, &
         es_ifmin => ifmin, es_ifmax => ifmax, es_eps_res => eps_res, &
         es_eps_abs => eps_abs, es_eps_rel => eps_rel, es_delta => delta, &
-        es_test_roots => test_roots, es_nguess => Nguess, es_kmin => kmin, &
-        es_kmax => kmax, es_fstart => fstart, es_n_zeros => n_zeros, &
-        es_use_winding => use_winding
+        es_test_roots => test_roots, es_kmin => kmin, es_kmax => kmax, &
+        es_fstart => fstart
     use kilca_core_data_m, only: core_data_get_sd_, core_data_get_bp_, &
         core_data_set_mda_element_, core_data_get_mda_element_
     use kilca_settings_m, only: settings_get_path2project_
     use kilca_mode_data_m, only: mode_data_create_, mode_data_destroy_, &
         mode_data_calc_all_mode_data_, mode_data_get_wd_
     use kilca_wave_data_m, only: wave_data_get_det_re, wave_data_get_det_im
+    use kilca_eigmode_region_m, only: find_region_zeros
+    use fortnum_status, only: fortnum_status_t, FORTNUM_OK
     implicit none
     private
 
@@ -53,6 +53,12 @@ module kilca_eigmode_solve_m
         integer(c_intptr_t) :: cd
     end type det_params_t
 
+    !> Non-BIND(C) holder so the determinant parameters can travel through
+    !> fortnum's class(*) callback context (SELECT TYPE rejects BIND(C) types).
+    type :: det_search_ctx_t
+        type(det_params_t) :: p
+    end type det_search_ctx_t
+
     interface
         !> fortnum multidimensional hybrid Newton solve, F(x)=0 in R^n. fdf is
         !> the residual-only callback (fortnum_vector_fn); the wrapper builds
@@ -69,128 +75,6 @@ module kilca_eigmode_solve_m
             type(c_ptr), value :: ctx
             integer(c_int) :: stat
         end function fortnum_multiroot_hybrid
-
-        !> ZerSol extern "C" wrapper (math/zersol-0.0.0/src/zersolc.h),
-        !> already specialized to _Real = double.
-        function create_solver(f, df, data, description, xmin, xmax, ymin, ymax) &
-                result(solver) bind(C, name="create_solver")
-            import :: c_funptr, c_ptr, c_char, c_double
-            type(c_funptr), value :: f, df
-            type(c_ptr), value :: data
-            character(kind=c_char), intent(in) :: description(*)
-            real(c_double), value :: xmin, xmax, ymin, ymax
-            type(c_ptr) :: solver
-        end function create_solver
-
-        function find_zeros(solver, n, z, v, n_zeros) result(stat) &
-                bind(C, name="find_zeros")
-            import :: c_ptr, c_int, c_double_complex
-            type(c_ptr), value :: solver
-            integer(c_int), value :: n
-            complex(c_double_complex), intent(out) :: z(*), v(*)
-            integer(c_int), intent(out) :: n_zeros
-            integer(c_int) :: stat
-        end function find_zeros
-
-        subroutine print_status(solver, file_name) bind(C, name="print_status")
-            import :: c_ptr, c_char
-            type(c_ptr), value :: solver
-            character(kind=c_char), intent(in) :: file_name(*)
-        end subroutine print_status
-
-        subroutine print_dump(solver, file_name) bind(C, name="print_dump")
-            import :: c_ptr, c_char
-            type(c_ptr), value :: solver
-            character(kind=c_char), intent(in) :: file_name(*)
-        end subroutine print_dump
-
-        subroutine free_solver(solver) bind(C, name="free_solver")
-            import :: c_ptr
-            type(c_ptr), value :: solver
-        end subroutine free_solver
-
-        subroutine set_nd_method(solver, method) bind(C, name="set_nd_method")
-            import :: c_ptr, c_int
-            type(c_ptr), value :: solver
-            integer(c_int), value :: method
-        end subroutine set_nd_method
-
-        subroutine set_nd_step(solver, h) bind(C, name="set_nd_step")
-            import :: c_ptr, c_double
-            type(c_ptr), value :: solver
-            real(c_double), value :: h
-        end subroutine set_nd_step
-
-        subroutine set_min_rec_lev(solver, min_rec_lev) bind(C, name="set_min_rec_lev")
-            import :: c_ptr, c_int
-            type(c_ptr), value :: solver
-            integer(c_int), value :: min_rec_lev
-        end subroutine set_min_rec_lev
-
-        subroutine set_n_target(solver, n_target) bind(C, name="set_n_target")
-            import :: c_ptr, c_int
-            type(c_ptr), value :: solver
-            integer(c_int), value :: n_target
-        end subroutine set_n_target
-
-        subroutine set_start_array(solver, n_start, start) &
-                bind(C, name="set_start_array")
-            import :: c_ptr, c_int, c_double_complex
-            type(c_ptr), value :: solver
-            integer(c_int), value :: n_start
-            complex(c_double_complex), intent(in) :: start(*)
-        end subroutine set_start_array
-
-        subroutine set_n_split_x(solver, n_split_x) bind(C, name="set_n_split_x")
-            import :: c_ptr, c_int
-            type(c_ptr), value :: solver
-            integer(c_int), value :: n_split_x
-        end subroutine set_n_split_x
-
-        subroutine set_n_split_y(solver, n_split_y) bind(C, name="set_n_split_y")
-            import :: c_ptr, c_int
-            type(c_ptr), value :: solver
-            integer(c_int), value :: n_split_y
-        end subroutine set_n_split_y
-
-        subroutine set_max_iter_num(solver, max_iter_num) &
-                bind(C, name="set_max_iter_num")
-            import :: c_ptr, c_int
-            type(c_ptr), value :: solver
-            integer(c_int), value :: max_iter_num
-        end subroutine set_max_iter_num
-
-        subroutine set_eps_for_arg(solver, abs_eps_z, rel_eps_z) &
-                bind(C, name="set_eps_for_arg")
-            import :: c_ptr, c_double
-            type(c_ptr), value :: solver
-            real(c_double), value :: abs_eps_z, rel_eps_z
-        end subroutine set_eps_for_arg
-
-        subroutine set_eps_for_func(solver, abs_eps_f, rel_eps_f) &
-                bind(C, name="set_eps_for_func")
-            import :: c_ptr, c_double
-            type(c_ptr), value :: solver
-            real(c_double), value :: abs_eps_f, rel_eps_f
-        end subroutine set_eps_for_func
-
-        subroutine set_use_winding(solver, use_winding) bind(C, name="set_use_winding")
-            import :: c_ptr, c_int
-            type(c_ptr), value :: solver
-            integer(c_int), value :: use_winding
-        end subroutine set_use_winding
-
-        subroutine set_debug_level(solver, debug_level) bind(C, name="set_debug_level")
-            import :: c_ptr, c_int
-            type(c_ptr), value :: solver
-            integer(c_int), value :: debug_level
-        end subroutine set_debug_level
-
-        subroutine set_print_level(solver, print_level) bind(C, name="set_print_level")
-            import :: c_ptr, c_int
-            type(c_ptr), value :: solver
-            integer(c_int), value :: print_level
-        end subroutine set_print_level
     end interface
 
 contains
@@ -350,83 +234,61 @@ contains
         stat = 0
     end function loop_over_frequences
 
-    !> --- reliable zeros search via the ZerSol C wrapper (oracle find_eigmodes) ---
+    !> --- all zeros in the frequency rectangle (oracle find_eigmodes) ---
 
+    !> Searches [rfmin, rfmax] x [ifmin, ifmax] with kilca_eigmode_region_m:
+    !> the argument principle counts the zeros of every subrectangle, so no
+    !> zero inside the rectangle is skipped. eps_abs/eps_rel bound the
+    !> frequency step and eps_res bounds |det| relative to its corner mean.
+    !> n_zeros, use_winding, the starting points and delta (inputs of the
+    !> former ZerSol search) do not apply. roots.dat lists each distinct zero
+    !> once with its multiplicity.
     function find_eigmodes(ind, m, n, cd) result(stat)
         integer(c_int), value :: ind, m, n
         integer(c_intptr_t), value :: cd
         integer(c_int) :: stat
 
-        integer(c_int), parameter :: max_n_zeros = 128
-        type(det_params_t), target :: p
-        type(c_ptr) :: solver
-        complex(c_double_complex) :: z(0:max_n_zeros - 1), v(0:max_n_zeros - 1)
-        complex(c_double_complex), allocatable :: es_fstart_loc(:)
-        integer(c_int) :: n_zeros
+        type(det_search_ctx_t), target :: ctx
+        complex(dp), allocatable :: zeros(:), dets(:)
+        integer, allocatable :: mult(:)
+        integer :: n_found
+        type(fortnum_status_t) :: search_status
         character(len=1024) :: full_name
-        integer :: u, i, k
+        integer :: u, i
 
-        p%ind = ind
-        p%m = m
-        p%n = n
-        p%delta = es_delta
-        p%cd = cd
+        ctx%p%ind = ind
+        ctx%p%m = m
+        ctx%p%n = n
+        ctx%p%delta = es_delta
+        ctx%p%cd = cd
 
-        solver = create_solver(c_funloc(determinant_cb), c_null_funptr, c_loc(p), &
-            'determinant'//c_null_char, real(es_rfmin, c_double), &
-            real(es_rfmax, c_double), real(es_ifmin, c_double), &
-            real(es_ifmax, c_double))
+        call find_region_zeros(determinant_region_fn, ctx, &
+            cmplx(es_rfmin, es_ifmin, dp), cmplx(es_rfmax, es_ifmax, dp), &
+            es_eps_abs, es_eps_rel, es_eps_res, zeros, dets, mult, n_found, &
+            search_status)
 
-        call set_nd_method(solver, 1_c_int)
-        if (es_delta > 0.0_dp) call set_nd_step(solver, real(es_delta, c_double))
-
-        call set_min_rec_lev(solver, 8_c_int)
-
-        allocate (es_fstart_loc(0:es_nguess - 1))
-        do k = 0, es_nguess - 1
-            es_fstart_loc(k) = cmplx(real(es_fstart(k), c_double), &
-                aimag(es_fstart(k)), c_double_complex)
-        end do
-
-        call set_n_target(solver, int(es_n_zeros, c_int))
-        call set_start_array(solver, int(es_nguess, c_int), es_fstart_loc)
-        call set_n_split_x(solver, 4_c_int)
-        call set_n_split_y(solver, 4_c_int)
-        call set_max_iter_num(solver, 24_c_int)
-        call set_eps_for_arg(solver, real(es_eps_abs, c_double), &
-            real(es_eps_rel, c_double))
-        call set_eps_for_func(solver, 0.0_c_double, real(es_eps_res, c_double))
-        call set_use_winding(solver, int(es_use_winding, c_int))
-        call set_debug_level(solver, 1_c_int)
-        call set_print_level(solver, 1_c_int)
-
-        n_zeros = 0
-        stat = find_zeros(solver, max_n_zeros, z, v, n_zeros)
-
-        if (stat /= 0) call print_dump(solver, c_null_char)
-
-        call print_status(solver, c_null_char)
-        call print_dump(solver, 'search.dump'//c_null_char)
-
-        call free_solver(solver)
-
-        deallocate (es_fstart_loc)
+        write (output_unit, '(a, i0, a, i0, a)') 'find_eigmodes: ', n_found, &
+            ' distinct zeros (', sum(mult), ' counted with multiplicity)'
+        if (search_status%code /= FORTNUM_OK) &
+            write (output_unit, '(a, a)') 'find_eigmodes: region search failed: ', &
+            trim(search_status%msg)
 
         call build_output_name(cd, full_name)
 
         open (newunit=u, file=trim(full_name), status='replace', action='write')
         write (u, '(a)') '%#'//tab()//'Re(f)'//tab()//tab()//tab()//tab()//'Im(f)'// &
-            tab()//tab()//tab()//tab()//'Re(det)'//tab()//tab()//tab()//tab()//'Im(det)'
+            tab()//tab()//tab()//tab()//'Re(det)'//tab()//tab()//tab()//tab()//'Im(det)'// &
+            tab()//tab()//tab()//'mult'
 
-        do i = 0, n_zeros - 1
+        do i = 1, n_found
             write (u, '(i5, a, es27.20e2, 2x, es27.20e2, a, '// &
-                'es27.20e2, 2x, es27.20e2)') &
-                i, tab(), real(z(i), dp), aimag(z(i)), tab(), &
-                real(v(i), dp), aimag(v(i))
+                'es27.20e2, 2x, es27.20e2, a, i0)') &
+                i - 1, tab(), real(zeros(i), dp), aimag(zeros(i)), tab(), &
+                real(dets(i), dp), aimag(dets(i)), tab(), mult(i)
         end do
 
         close (u)
-        stat = 0
+        stat = int(search_status%code, c_int)
     end function find_eigmodes
 
     !> --- shared determinant evaluation ---
@@ -443,18 +305,21 @@ contains
         call eval_determinant_core(p, real(x(1), dp), real(x(2), dp), f(1), f(2))
     end subroutine eval_det_residual
 
-    !> ZerSol complex_function shim: z (complex frequency) -> determinant value.
-    function determinant_cb(z, params) result(res) bind(C)
-        complex(c_double_complex), value :: z
-        type(c_ptr), value :: params
-        complex(c_double_complex) :: res
-        type(det_params_t), pointer :: p
+    !> complex_root_fn_t shim: z (complex frequency) -> determinant value.
+    subroutine determinant_region_fn(z, fz, ctx)
+        complex(dp), intent(in) :: z
+        complex(dp), intent(out) :: fz
+        class(*), intent(in), optional :: ctx
         real(dp) :: det_re, det_im
 
-        call c_f_pointer(params, p)
-        call eval_determinant_core(p, real(z, dp), aimag(z), det_re, det_im)
-        res = cmplx(det_re, det_im, c_double_complex)
-    end function determinant_cb
+        fz = (0.0_dp, 0.0_dp)
+        if (.not. present(ctx)) return
+        select type (ctx)
+        type is (det_search_ctx_t)
+            call eval_determinant_core(ctx%p, real(z, dp), aimag(z), det_re, det_im)
+            fz = cmplx(det_re, det_im, dp)
+        end select
+    end subroutine determinant_region_fn
 
     !> Determinant at (fre, fim) plus the oracle's det.dat debug append, the
     !> body shared by eval_det and the templated determinant<T>.

@@ -15,6 +15,14 @@
 !>   - the step tolerance on z is max(abs_eps_z, rel_eps_z * max(|ll|, |ur|)).
 !> Zeros and multiplicities are invariant under both maps; the returned zeros
 !> and function values are mapped back to z and to the unscaled f.
+!>
+!> rel_eps_f is the relative accuracy of f (a determinant from ODE solutions
+!> carries noise at that level). It sets the accepted residual |f|/f_ref at a
+!> zero and, in the scaled variable w, the contour options of the
+!> single-pass search: the central-difference step of f' is rel_eps_f^(1/3)
+!> and the moment tolerance is rel_eps_f^(2/3), the balance of difference
+!> noise rel_eps_f/h against truncation h^2. contour_tol is capped at 1e-3 so
+!> the zero count (needs an error well below 1/2) stays safe.
 module kilca_eigmode_region_m
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
@@ -57,7 +65,7 @@ contains
 
         type(normalized_function_t), target :: g
         complex(dp) :: w_lower_left, w_upper_right
-        real(dp) :: f_ref, step_tol
+        real(dp) :: f_ref, step_tol, fd_step, contour_tol
 
         nfound = 0
         allocate (zeros(0), fvals(0), mult(0))
@@ -87,10 +95,12 @@ contains
         w_upper_right = (upper_right - g%center)/g%half_size
         step_tol = max(abs_eps_z, rel_eps_z*max(abs(lower_left), abs(upper_right))) &
             /g%half_size
+        fd_step = rel_eps_f**(1.0_dp/3.0_dp)
+        contour_tol = min(rel_eps_f**(2.0_dp/3.0_dp), 1.0e-3_dp)
 
         call complex_region_roots(evaluate_normalized, w_lower_left, w_upper_right, &
             zeros, fvals, mult, nfound, status, newtonz=step_tol, newtonf=rel_eps_f, &
-            ctx=g)
+            ctx=g, contour_tol=contour_tol, fd_step=fd_step)
         zeros = g%center + g%half_size*zeros
         fvals = fvals*f_ref
     end subroutine find_region_zeros

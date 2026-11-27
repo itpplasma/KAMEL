@@ -62,7 +62,7 @@ subroutine kim_read_config
                         periodic_calculate_radial_current, periodic_calculate_ion_tensor, &
                         periodic_electromagnetic, periodic_em_psi_definition, &
                         periodic_outer_slope, periodic_outer_target_current, &
-                        periodic_outer_wall_radius
+                        periodic_outer_wall_radius, periodic_filter_order
 
     namelist /KIM_FLR2/ flr2_electron_flr, flr2_ion_flr, &
                         flr2_electron_potential, flr2_ion_potential, &
@@ -116,6 +116,7 @@ subroutine kim_read_config
     periodic_outer_slope = .false.
     periodic_outer_target_current = -1.0_dp
     periodic_outer_wall_radius = -1.0_dp
+    periodic_filter_order = 0
     periodic_group_present = namelist_header_present(77, 'KIM_PERIODIC')
     periodic_iomsg = ''
     rewind(unit = 77)
@@ -134,6 +135,10 @@ subroutine kim_read_config
     if (periodic_outer_slope .and. (.not. periodic_electromagnetic .or. &
             trim(periodic_em_psi_definition) /= 'extrapolated')) then
         error stop 'periodic_outer_slope requires periodic_electromagnetic and extrapolated psi'
+    end if
+    if (periodic_filter_order < 0) then
+        write(*,*) 'Invalid periodic_filter_order: ', periodic_filter_order
+        error stop 'periodic_filter_order must be 0 (off) or a positive filter order'
     end if
 
     ! Optional standalone-FLR2 term switches. KIM's background and shared

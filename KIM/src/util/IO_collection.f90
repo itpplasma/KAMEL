@@ -183,6 +183,8 @@ module IO_collection_m
             'Target current I for the outer-slope matching (c = 1 units).', 'statA/c')
         call h5_add(h5grpid, 'periodic_outer_wall_radius', periodic_outer_wall_radius, &
             'Ideal wall radius of the cylindrical outer region (<= 0: none).', 'cm')
+        call h5_add(h5grpid, 'periodic_filter_order', periodic_filter_order, &
+            'Order of the exponential filter of the periodic reconstruction (0 = off).', '1')
 
         call h5_close_group(h5grpid)
 

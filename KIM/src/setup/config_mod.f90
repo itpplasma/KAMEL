@@ -83,6 +83,11 @@ module config_m
     logical :: periodic_outer_slope = .false.
     real(dp) :: periodic_outer_target_current = -1.0_dp
     real(dp) :: periodic_outer_wall_radius = -1.0_dp
+    ! Order p of the exponential filter sigma_m = exp(-alpha (|m|/M)^p) applied
+    ! to the Fourier coefficients when the periodic solution is reconstructed in
+    ! r (0 = no filter). It removes the Gibbs ringing of the truncated series;
+    ! the solve and the Fourier-space ion tensor are unchanged.
+    integer :: periodic_filter_order = 0
     ! Reproduce the global FEM kernel approximations for direct comparisons:
     ! drop k_s^2 from Bessel arguments and take electrons in the zero-FLR limit.
     ! The forced-periodic solver uses its full Fourier kernel by default.

@@ -3,11 +3,12 @@
 !> Fresh run: an existing output file is replaced, and the QL-Balance pattern
 !> of many open_rw / read back / delete / re-add / close cycles (growing
 !> diagnostic history, float32 profile snapshots) gives the same content as
-!> the in-memory writer. Restart (readfromtimestep > 0): the existing file is
-!> extended.
+!> the in-memory writer. Restart (readfromtimestep > 0) and ParameterScan,
+!> which reads /factors from the path2out prepared by the Python interface:
+!> the existing file is extended.
 program test_output_streaming
     use iso_fortran_env, only: real32, real64
-    use control_mod, only: data_verbosity, ihdf5IO, readfromtimestep
+    use control_mod, only: data_verbosity, ihdf5IO, readfromtimestep, type_of_run
     use h5mod, only: h5_create, h5_open, h5_open_rw, h5_close, h5_deinit, h5_id, &
         h5_mode_groupname, h5_get, h5_add, h5_add_float_1, h5_obj_exists, path2out, &
         prepare_output_file, h5_stream_write, h5_truncate_existing, &
@@ -42,6 +43,7 @@ program test_output_streaming
     path2out = "test_output_streaming.h5"
     call write_stale_file()
     readfromtimestep = 0
+    type_of_run = "TimeEvolution"
     call prepare_output_file()
     if (.not. (h5_stream_write .and. h5_truncate_existing)) &
         error stop "fresh run did not select the streaming writer"
@@ -90,6 +92,22 @@ program test_output_streaming
     if (.not. exists) error stop "restart lost a dataset of the existing file"
     call h5_obj_exists(h5_id, "/test_mode/Brvac.dat", exists)
     if (.not. exists) error stop "restart did not write Brvac.dat"
+    call h5_close(h5_id)
+    call h5_deinit()
+    call check_h5dump(trim(path2out))
+
+    ! --- ParameterScan: the prepared file (with its /factors) is extended ---
+    path2out = "test_output_streaming_scan.h5"
+    call write_stale_file()
+    readfromtimestep = 0
+    type_of_run = "ParameterScan"
+    call prepare_output_file()
+    if (h5_stream_write .or. h5_truncate_existing) &
+        error stop "ParameterScan did not keep the in-memory writer"
+    call write_Brvac(cmplx(1.0_real64, -1.0_real64, real64))
+    call h5_open(trim(path2out), h5_id)
+    call h5_obj_exists(h5_id, "/stale", exists)
+    if (.not. exists) error stop "ParameterScan lost a dataset of the prepared file"
     call h5_close(h5_id)
     call h5_deinit()
     call check_h5dump(trim(path2out))

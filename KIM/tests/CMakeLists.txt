@@ -1138,6 +1138,29 @@ add_test(
 )
 
 add_executable(
+    test_krook_charge_sign
+    ${CMAKE_SOURCE_DIR}/KIM/tests/test_krook_charge_sign.f90
+)
+set_target_properties(
+    test_krook_charge_sign
+    PROPERTIES
+        OUTPUT_NAME test_krook_charge_sign.x
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests/"
+)
+target_link_libraries(
+    test_krook_charge_sign
+    KIM_lib
+    kilca_lib
+    lapack
+    cerf
+    fortnum_amos_compat
+)
+add_test(
+    NAME test_krook_charge_sign
+    COMMAND ${CMAKE_BINARY_DIR}/tests/test_krook_charge_sign.x
+)
+
+add_executable(
     test_ion_flr_scale_factor
     ${CMAKE_SOURCE_DIR}/KIM/tests/test_ion_flr_scale_factor.f90
 )

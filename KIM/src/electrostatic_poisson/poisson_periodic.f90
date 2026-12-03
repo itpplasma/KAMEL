@@ -712,6 +712,7 @@ module rt_electrostatic_periodic_m
             DELTA_PRIME_OK
         use periodic_br_drive_m, only: read_br_profile, periodic_br_nodes, &
             br_drive_spectrum => br_spectrum
+        use host_geometry_m, only: host_geometry_active
         use setup_m, only: Br_boundary_re, Br_boundary_im, m_mode, n_mode, R0, omega
         use species_m, only: plasma
         use grid_m, only: rg_grid
@@ -916,6 +917,12 @@ module rt_electrostatic_periodic_m
         end do
         call calculate_MA_field(plasma, EBdat)
         call calculate_E_in_rsp_from_cyl(EBdat)
+        if (host_geometry_active()) then
+            ! The cylinder conversion uses KIM's screw-pinch k_s = m hz/r - n hth/R0;
+            ! a host geometry replaces k_s (metric, helicity), and E_s = -i k_s Phi
+            ! must use the k_s of the kernels (dqle22 depends on E_s and its phase).
+            EBdat%Es = -com_unit * plasma%ks(1:size(dPhi)) * dPhi
+        end if
         if (periodic_calculate_ion_tensor) then
             if (allocated(plasma%radial_metric)) then
                 error stop 'Periodic ion tensor does not support a host radial metric'

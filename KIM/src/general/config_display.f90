@@ -135,6 +135,8 @@ contains
                 periodic_outer_slope, width)
             write(value_str, '(I0)') periodic_filter_order
             call print_config_line('Periodic Filter Order', trim(value_str), width)
+            if (len_trim(periodic_br_profile_file) > 0) &
+                call print_config_line('Periodic Br Profile', trim(periodic_br_profile_file), width)
         end if
         if (trim(type_of_run) == "WKB_dispersion") then
             call print_config_line('WKB Dispersion Mode', trim(WKB_dispersion_mode), width)

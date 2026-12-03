@@ -88,6 +88,9 @@ module config_m
     ! r (0 = no filter). It removes the Gibbs ringing of the truncated series;
     ! the solve and the Fourier-space ion tensor are unchanged.
     integer :: periodic_filter_order = 0
+    ! Radial-field profile driving the periodic solver (columns r [cm], Re Br, Im Br [G]);
+    ! empty = constant drive Br_boundary_re + i Br_boundary_im over the window.
+    character(len=1024) :: periodic_br_profile_file = ''
     ! Reproduce the global FEM kernel approximations for direct comparisons:
     ! drop k_s^2 from Bessel arguments and take electrons in the zero-FLR limit.
     ! The forced-periodic solver uses its full Fourier kernel by default.

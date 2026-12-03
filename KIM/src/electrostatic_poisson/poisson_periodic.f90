@@ -216,10 +216,18 @@ module rt_electrostatic_periodic_m
     !> j_par = K^{jPhi} Phi + K^{jB} Br + K^{jBparallel} Bparallel.
     !> The optional jpar_species(:,sp) returns the contribution from each species,
     !> with electron index sp=0. Both are left unallocated when the solve fails.
+    !>
+    !> With Br_drive (Fourier coefficients Br_m of a radial-field profile,
+    !> periodic_br_drive_m) the drive is that profile instead of the constant
+    !> Br_const, which must then be 1. Every Br response matrix K(m, m') is used
+    !> by the electrostatic solve only through its m' = 0 column times Br_const;
+    !> that column is replaced by sum_m' K(m, m') Br_m', the response to the
+    !> actual drive. The electromagnetic solve, which solves for Br, rejects it.
     subroutine compute_periodic_delta_phi(rm, dx_asis, dx_tr, M, n_rg, Br_const, &
             r_out, dPhi, info, jpar, jpar_species, rho_B, rho_B_species, &
             dPhi_dr, jrad, phi_spectrum, Bparallel_const, rho_Bparallel, &
-            rho_Bparallel_species, Br_spectrum, ks_res, outer_matching, outer_diagnostics)
+            rho_Bparallel_species, Br_spectrum, ks_res, outer_matching, outer_diagnostics, &
+            Br_drive)
         use KIM_kinds_m, only: dp
         use species_m, only: plasma
         use periodic_background_m, only: build_periodic_plasma
@@ -265,6 +273,9 @@ module rt_electrostatic_periodic_m
         complex(dp), intent(out), optional :: outer_diagnostics(4)
         complex(dp), allocatable :: g_m(:), Phi_S(:), Br_S(:), w_mom(:), j1(:), j2(:)
         complex(dp) :: u1, u2, p_amp, slope_per_p, psi_unit
+        !> Fourier coefficients of a radial-field profile that replaces the
+        !> constant drive (electrostatic solve only, Br_const = 1).
+        complex(dp), intent(in), optional :: Br_drive(:)
 
         complex(dp), allocatable :: Br_m(:)
         real(dp) :: ks_rm
@@ -320,6 +331,26 @@ module rt_electrostatic_periodic_m
                     Kphi_species=Kphi_species, KB_species=KB_species)
             else
                 call assemble_periodic_matrices(plasma, L, M, Kphi, KB, Kjphi, KjB)
+            end if
+        end if
+        if (present(Br_drive)) then
+            if (size(Br_drive) /= 2*M + 1) error stop 'Br_drive must have 2M+1 modes'
+            if (Br_const /= (1.0_dp, 0.0_dp)) error stop 'Br_drive requires Br_const = 1'
+            if (bparallel_active) error stop 'Br_drive does not support a Bparallel drive'
+            if (periodic_electromagnetic) &
+                error stop 'Br_drive needs the electrostatic periodic solve'
+            call apply_drive_spectrum(KB)
+            call apply_drive_spectrum(KjB)
+            if (allocated(KjrB)) call apply_drive_spectrum(KjrB)
+            if (allocated(KB_species)) then
+                do sp = 0, size(KB_species, 3) - 1
+                    call apply_drive_spectrum(KB_species(:, :, sp))
+                end do
+            end if
+            if (allocated(KjB_species)) then
+                do sp = 0, size(KjB_species, 3) - 1
+                    call apply_drive_spectrum(KjB_species(:, :, sp))
+                end do
             end if
         end if
         if (bparallel_active) then
@@ -401,8 +432,12 @@ module rt_electrostatic_periodic_m
         if (info /= 0) return
         if (.not. periodic_electromagnetic) then
             allocate(Br_m(2*M + 1))
-            Br_m = (0.0_dp, 0.0_dp)
-            Br_m(M + 1) = Br_const
+            if (present(Br_drive)) then
+                Br_m = Br_drive
+            else
+                Br_m = (0.0_dp, 0.0_dp)
+                Br_m(M + 1) = Br_const
+            end if
         end if
         if (present(Br_spectrum)) Br_spectrum = Br_m
 
@@ -514,6 +549,14 @@ module rt_electrostatic_periodic_m
                     filter=sigma)
             end if
         end if
+
+    contains
+
+        subroutine apply_drive_spectrum(K)
+            complex(dp), intent(inout) :: K(:,:)
+            K(:, M + 1) = matmul(K, Br_drive)
+        end subroutine apply_drive_spectrum
+
     end subroutine compute_periodic_delta_phi
 
     !> Select the largest Larmor radius among species active in the FP kernel.
@@ -662,11 +705,13 @@ module rt_electrostatic_periodic_m
                             output_path, periodic_calculate_ion_tensor, &
                             periodic_electromagnetic, periodic_em_psi_definition, &
                             periodic_outer_slope, periodic_outer_target_current, &
-                            periodic_outer_wall_radius
+                            periodic_outer_wall_radius, periodic_br_profile_file
         use periodic_solve_m, only: reconstruct_delta_phi
         use equilibrium_m, only: B0z_eq => B0z, B0th_eq => B0th
         use cylindrical_delta_prime_m, only: cylindrical_delta_prime, delta_prime_result_t, &
             DELTA_PRIME_OK
+        use periodic_br_drive_m, only: read_br_profile, periodic_br_nodes, &
+            br_drive_spectrum => br_spectrum
         use setup_m, only: Br_boundary_re, Br_boundary_im, m_mode, n_mode, R0, omega
         use species_m, only: plasma
         use grid_m, only: rg_grid
@@ -689,6 +734,8 @@ module rt_electrostatic_periodic_m
         real(dp) :: tensor_local(2,2), ks_rm
         complex(dp) :: br_at_rm
         complex(dp) :: Br_const, Bparallel_const
+        complex(dp), allocatable :: Br_nodes(:), Br_drive_m(:)
+        logical :: profile_drive
         real(dp), allocatable :: r_win(:)
         real(dp) :: rm, rhoL_rm, dx_asis, dx_tr, L, k_max
         integer :: M, n_rg, info, i, reference_species, sp
@@ -779,9 +826,32 @@ module rt_electrostatic_periodic_m
 
         ! 5. Build -> assemble -> solve -> reconstruct on r_win via the reusable
         ! periodic core. It does NOT error stop on a singular solve; do it here.
-        Br_const = cmplx(Br_boundary_re, Br_boundary_im, dp)
+        profile_drive = len_trim(periodic_br_profile_file) > 0
+        if (profile_drive) then
+            if (periodic_calculate_ion_tensor) then
+                error stop 'electrostatic_periodic: the ion tensor needs a constant Br drive'
+            end if
+            if (periodic_electromagnetic .or. periodic_outer_slope) then
+                error stop 'electrostatic_periodic: a Br profile needs the electrostatic solve'
+            end if
+            call read_br_profile(periodic_br_profile_file)
+            Br_nodes = periodic_br_nodes(rm, dx_asis, dx_tr, r_win)
+            Br_drive_m = br_drive_spectrum(Br_nodes, r_win, L, M)
+            Br_const = (1.0_dp, 0.0_dp)
+            print *, "electrostatic_periodic: Br profile ", trim(periodic_br_profile_file), &
+                     ", Br(rm) [G] = ", Br_nodes(minloc(abs(r_win - rm), 1))
+        else
+            Br_const = cmplx(Br_boundary_re, Br_boundary_im, dp)
+        end if
         Bparallel_const = periodic_Bparallel_ratio * Br_const
-        if (.not. periodic_outer_slope) then
+        if (profile_drive) then
+            call compute_periodic_delta_phi(rm, dx_asis, dx_tr, M, n_rg, Br_const, &
+                r_win, dPhi, info, jpar, jpar_species, rho_B, rho_B_species, &
+                dPhi_dr=dPhi_dr, jrad=jrad, phi_spectrum=phi_spectrum, &
+                Bparallel_const=Bparallel_const, rho_Bparallel=rho_Bparallel, &
+                rho_Bparallel_species=rho_Bparallel_species, Br_spectrum=br_spectrum, &
+                ks_res=ks_rm, Br_drive=Br_drive_m)
+        else if (.not. periodic_outer_slope) then
             call compute_periodic_delta_phi(rm, dx_asis, dx_tr, M, n_rg, Br_const, &
                 r_win, dPhi, info, jpar, jpar_species, rho_B, rho_B_species, &
                 dPhi_dr=dPhi_dr, jrad=jrad, phi_spectrum=phi_spectrum, &
@@ -831,6 +901,8 @@ module rt_electrostatic_periodic_m
             print *, "electrostatic_periodic: Br(rm)/Br_ref = ", br_at_rm/Br_const, &
                 " max|Br/Br_ref - 1| core = ", maxval(abs(EBdat%Br/Br_const - 1.0_dp), &
                 mask=abs(r_win - rm) <= dx_asis)
+        else if (profile_drive) then
+            EBdat%Br = Br_nodes
         else
             EBdat%Br = Br_const
         end if

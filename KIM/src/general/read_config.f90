@@ -62,7 +62,8 @@ subroutine kim_read_config
                         periodic_calculate_radial_current, periodic_calculate_ion_tensor, &
                         periodic_electromagnetic, periodic_em_psi_definition, &
                         periodic_outer_slope, periodic_outer_target_current, &
-                        periodic_outer_wall_radius, periodic_filter_order
+                        periodic_outer_wall_radius, periodic_filter_order, &
+                        periodic_br_profile_file
 
     namelist /KIM_FLR2/ flr2_electron_flr, flr2_ion_flr, &
                         flr2_electron_potential, flr2_ion_potential, &
@@ -117,6 +118,7 @@ subroutine kim_read_config
     periodic_outer_target_current = -1.0_dp
     periodic_outer_wall_radius = -1.0_dp
     periodic_filter_order = 0
+    periodic_br_profile_file = ''
     periodic_group_present = namelist_header_present(77, 'KIM_PERIODIC')
     periodic_iomsg = ''
     rewind(unit = 77)

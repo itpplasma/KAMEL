@@ -29,6 +29,8 @@ program test_kim_solver_periodic
     call test_collisionless_ions_end_to_end()
     call test_multi_ion_order_independence()
     call test_global_approximation_enabled()
+    call test_br_spectrum_convention()
+    call test_br_profile_drive_matches_constant()
     call test_species_resolved_currents(.false., .true., .true.)
     call test_species_resolved_currents(.true., .true., .true.)
     call test_species_resolved_currents(.false., .false., .true.)
@@ -565,6 +567,108 @@ contains
         end if
         print *, 'PASS: largest active-ion rho_L is storage-order independent'
     end subroutine test_multi_ion_order_independence
+
+    subroutine test_br_spectrum_convention()
+        ! A constant profile has only the k = 0 mode; an L-periodic cosine is left
+        ! unchanged by the localizer and has 1/2 at m = +-1 (reconstruct_delta_phi
+        ! convention, absolute r in the phase).
+        use constants_m, only: pi
+        use periodic_br_drive_m, only: set_br_profile, periodic_br_nodes, br_spectrum
+
+        integer, parameter :: n = 64, M = 10, ntab = 4001
+        real(dp), parameter :: rm = 50.0_dp, dx_asis = 1.0_dp, dx_tr = 0.5_dp
+        real(dp) :: L, r(n), rtab(ntab), expected(2*M + 1)
+        complex(dp) :: br_m(2*M + 1)
+        integer :: j
+
+        L = 2.0_dp * (dx_asis + dx_tr)
+        do j = 1, n
+            r(j) = rm - 0.5_dp * L + real(j - 1, dp) * L / real(n, dp)
+        end do
+        do j = 1, ntab
+            rtab(j) = rm - 2.0_dp * L + 4.0_dp * L * real(j - 1, dp) / real(ntab - 1, dp)
+        end do
+
+        call set_br_profile(rtab, spread(2.5_dp, 1, ntab), spread(-1.0_dp, 1, ntab))
+        br_m = br_spectrum(periodic_br_nodes(rm, dx_asis, dx_tr, r), r, L, M)
+        expected = 0.0_dp
+        if (abs(br_m(M + 1) - cmplx(2.5_dp, -1.0_dp, dp)) > 1.0e-12_dp .or. &
+                maxval(abs(br_m(:M))) > 1.0e-12_dp .or. maxval(abs(br_m(M + 2:))) > 1.0e-12_dp) then
+            print *, 'FAIL: constant Br profile is not the k = 0 mode'
+            error stop
+        end if
+
+        call set_br_profile(rtab, cos(2.0_dp * pi * rtab / L), spread(0.0_dp, 1, ntab))
+        br_m = br_spectrum(periodic_br_nodes(rm, dx_asis, dx_tr, r), r, L, M)
+        expected(M) = 0.5_dp
+        expected(M + 2) = 0.5_dp
+        ! linear interpolation of the tabulated cosine: error ~ (k h)^2 / 8
+        if (maxval(abs(br_m - expected)) > 1.0e-5_dp) then
+            print *, 'FAIL: periodic cosine Br profile has wrong spectrum, max error =', &
+                maxval(abs(br_m - expected))
+            error stop
+        end if
+        print *, 'PASS: Br profile spectrum convention'
+    end subroutine test_br_spectrum_convention
+
+    subroutine test_br_profile_drive_matches_constant()
+        ! The profile drive with a constant profile reproduces the constant drive.
+        use config_m, only: profiles_in_memory, nml_config_path, periodic_br_profile_file
+        use setup_m, only: Br_boundary_re, Br_boundary_im
+        use species_m, only: set_profiles_from_arrays
+        use kim_base_m, only: kim_t
+        use kim_mod_m, only: from_kim_factory_get_kim
+        use fields_m, only: EBdat
+
+        integer, parameter :: npts = 201
+        real(dp) :: r_prof(npts), n_prof(npts), Te_prof(npts)
+        real(dp) :: Ti_prof(npts), q_prof(npts), Er_prof(npts)
+        class(kim_t), allocatable :: kim_constant, kim_profile
+        complex(dp), allocatable :: phi_constant(:), jpar_constant(:)
+        real(dp) :: err_phi, err_jpar
+        integer :: iunit
+
+        call make_test_profiles(npts, r_prof, n_prof, Te_prof, Ti_prof, &
+                                q_prof, Er_prof)
+        call write_test_namelist('./KIM_config_periodic_run_test.nml')
+        nml_config_path = './KIM_config_periodic_run_test.nml'
+        profiles_in_memory = .true.
+
+        call kim_init()
+        call set_profiles_from_arrays(r_prof, n_prof, Te_prof, Ti_prof, &
+                                      q_prof, Er_prof, npts)
+        call from_kim_factory_get_kim('electrostatic_periodic', kim_constant)
+        call kim_constant%init()
+        call kim_constant%run()
+        phi_constant = EBdat%Phi
+        jpar_constant = EBdat%jpar
+
+        open(newunit=iunit, file='./br_profile_constant.dat', status='replace', action='write')
+        write(iunit, '(A)') '# r [cm]  Re Br [G]  Im Br [G]'
+        write(iunit, '(3es24.16)') r_prof(1), Br_boundary_re, Br_boundary_im
+        write(iunit, '(3es24.16)') r_prof(npts), Br_boundary_re, Br_boundary_im
+        close(iunit)
+
+        call kim_init()
+        call set_profiles_from_arrays(r_prof, n_prof, Te_prof, Ti_prof, &
+                                      q_prof, Er_prof, npts)
+        call from_kim_factory_get_kim('electrostatic_periodic', kim_profile)
+        call kim_profile%init()
+        periodic_br_profile_file = './br_profile_constant.dat'
+        call kim_profile%run()
+        periodic_br_profile_file = ''
+
+        err_phi = maxval(abs(EBdat%Phi - phi_constant)) / maxval(abs(phi_constant))
+        err_jpar = maxval(abs(EBdat%jpar - jpar_constant)) / maxval(abs(jpar_constant))
+        if (err_phi > 1.0e-10_dp .or. err_jpar > 1.0e-10_dp .or. &
+                maxval(abs(EBdat%Br - cmplx(Br_boundary_re, Br_boundary_im, dp))) > 1.0e-12_dp) then
+            print *, 'FAIL: constant Br profile does not reproduce the constant drive'
+            print *, '  rel. error Phi =', err_phi, ' jpar =', err_jpar
+            error stop
+        end if
+        print *, 'PASS: constant Br profile reproduces the constant drive, rel. errors', &
+            err_phi, err_jpar
+    end subroutine test_br_profile_drive_matches_constant
 
     subroutine test_global_approximation_enabled()
         use config_m, only: profiles_in_memory, nml_config_path, &

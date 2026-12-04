@@ -37,11 +37,8 @@ make QL-Balance
 # Run all tests via CTest from root
 make test  # invokes ctest --test-dir build
 
-# Install Python interface
-(cd python && make init && make install)
-
-# Install and test the standalone KIM API/CLI
-python -m pip install -e './KIM/python[test]'
+# Install both Python packages (KIM API/CLI and KAMELpy) into a venv
+python -m pip install -e './KIM/python[test]' -e ./python
 python -m pytest KIM/python/tests/unit
 
 # Clean build (removes build/)
@@ -50,9 +47,9 @@ make clean
 
 **Build notes:**
 - Build system is CMake + Ninja (`build/build.ninja`); ensure Ninja is on PATH.
-- `QL-Balance` depends on `KiLCA` artifacts — build KiLCA first.
-- Compilers: MPI Fortran (`mpif90`), C/C++ with clang-format support.
-- Platforms tested: Apple Silicon (clang 16.0 + gfortran 14.2), Debian (GNU 12.2.0).
+- CMake resolves dependencies between components: `make QL-Balance` also builds KiLCA and KIM.
+- Compilers: C, C++ and Fortran with OpenMP. MPI is not used.
+- CI platforms: Ubuntu (GNU compilers) and macOS with Homebrew (GNU Fortran, LLVM OpenMP).
 - Reconfigure tip: when in doubt, `make clean` then rebuild.
 - With multiple worktrees, confirm that `python -c "import kim; print(kim.__file__)"` resolves to
   the intended worktree before trusting API test results.
@@ -61,12 +58,19 @@ make clean
 
 ### External Libraries
 
-- **MPI** - Parallel computing
+System libraries:
+
+- **OpenMP** - Shared-memory parallelism
 - **LAPACK/BLAS** - Linear algebra
-- **FortSparse** - Native pivoted sparse LU (optional AMD ordering)
-- **HDF5** - Data storage
+
+Fetched by CMake at configure time (fortnum, fortio, libneo and NEO-RT commits are pinned in
+`cmake/DependencyPins.cmake`; SUNDIALS and FortSparse versions are set in their `cmake/Fetch*.cmake`):
+
+- **FortSparse** - Native pivoted sparse LU (QL-Balance and KIM)
 - **fortnum** - Numerical core (special functions, quadrature, ODE, root finding)
-- **SUNDIALS** - Numerical solvers
+- **fortio** - HDF5 and NetCDF file I/O; the native HDF5/NetCDF libraries are not linked
+- **libneo**, **NEO-RT** - Equilibrium/field routines and NTV transport (QL-Balance)
+- **SUNDIALS** - ODE solvers
 
 ### Python Dependencies
 
@@ -100,11 +104,20 @@ The repository contains two distinct Python distributions:
 ### KAMELpy Pattern
 
 ```python
-interface = KiLCA_interface(shot, time, path, run_type, machine)
-interface.set_modes(m_modes, n_modes)
-interface.prepare_balance_input(input_file)
-interface.run_balance()
+from balance_interface import QL_Balance_interface
+
+balance = QL_Balance_interface(run_path, shot, time, name)
+balance.read_config_nml()                    # QL-Balance/namelists/balance_conf.nml
+balance.set_type_of_run("TimeEvolution")
+balance.set_modes(m_mode, n_mode)
+# expects the profiles in <run_path>/profiles/
+balance.prepare_balance(Btor=btor, a_minor=a)  # runs KiLCA, links ql-balance.x
+balance.set_config_nml()
+balance.write_config_nml(path=f"{run_path}/balance_conf.nml")
+balance.run_balance()
 ```
+
+`tutorials/04-ql-balance/setup_run.py` is a complete, tested example.
 
 For supported KIM automation, start with `KIM/python/README.md` and
 `KIM/python/docs/request-json.md`. Keep CLI commands as thin adapters over the public Python API.
@@ -127,6 +140,8 @@ may accept a normalized `sqrt_psiN` radial coordinate, but transforms it to `r_e
 - **Radial coordinate**: cm (effective radius r_eff)
 
 ### Profile Coordinate Types (`KIM_PROFILES` namelist)
+
+The complete option list is in `KIM/nmls/README.md`.
 
 ```fortran
 &KIM_PROFILES
@@ -173,11 +188,12 @@ Output written to `Er_no_Vpol.dat` (without poloidal rotation contribution).
 
 - **Indentation**: 4 spaces (no tabs)
 - **Line width**: 100 columns maximum
-- **Fortran formatting**: Use `fprettify` (see `.fprettify` config)
+- **Fortran formatting**: Use `fprettify` (see `.fprettify` config); not checked by CI
   - Module names use `_m` suffix
   - Test files named `test_*.f90`
   - Executables use `.x` suffix
-- **C/C++ formatting**: Use `clang-format` (LLVM base style, see `.clang-format`)
+- **C/C++ formatting**: Use `clang-format` (LLVM base style, see `.clang-format`); not checked by CI
+- **Python/CMake formatting**: black, isort and gersemi run as pre-commit hooks and in CI
 
 ## Testing
 
@@ -223,9 +239,3 @@ Output written to `Er_no_Vpol.dat` (without poloidal rotation contribution).
   experimental input, or comparison tolerance. Require an explicit reviewed contract and
   independent reference values before implementing a scientific conversion.
 - Preparation/import operations must not launch the solver or overwrite an existing destination.
-
-## Known Issues
-
-### Stale `forces_nl` in `rhs_balance` Jacobian probing (QL-Balance)
-
-In `rhs_balance_m.f90`, the `rhs_balance` subroutine computes `forces_nl` in a pre-loop over all boundary points but only retains the value from the last point (`ipoi = npoib`). This stale value is then reused for all boundary points inside the Jacobian probing loop (lines ~280-283), producing incorrect nonlinear QL fluxes for the torque computation at interior boundary points. The impact is limited to the Jacobian accuracy for the implicit solver and may cause slower convergence or subtle inaccuracies in the nonlinear torque terms during probing.

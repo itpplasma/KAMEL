@@ -1,25 +1,49 @@
 # KiLCA Integral Model (KIM)
 This is the integral plasma response model based on the code and model Kinetic Linear Cylindrical Approximation (KiLCA).
+The model is described in Markl, Kasilov and Albert, J. Plasma Phys. (2026, accepted); see
+[Publications](../README.md#publications) for the KAMEL references.
 
 ## Dependencies
 
-### Required Libraries
+### System libraries
 - **LAPACK/BLAS** - Linear algebra
-- **fortnum** - Special functions (Bessel) and error function
-- **HDF5** - Data storage (with Fortran bindings)
-- **SuiteSparse** - Sparse matrix operations (UMFPACK)
 - **SuperLU** - Sparse direct solver
 
-### Auto-fetched Dependencies
-The following are automatically downloaded during build:
-- **fortnum** - Numerical core: complex region-root finder, quadrature, ODE, special functions
-- **libcerf** - Complex error function
+### Fetched or bundled by the build
+- **fortnum** - Numerical core: complex region-root finder, quadrature (QAG/QAGS), ODE, special functions (fetched)
+- **fortio** - HDF5 and NetCDF file I/O; the native HDF5 library is not linked (fetched)
+- **SuiteSparse** - Sparse matrix operations (UMFPACK); always built from the pinned fetched release, never taken from the system
+- **libcerf** - Complex error function (bundled in `src/math/libcerf-main`)
 
-### Build Dependencies
-- **KiLCA** - Must be built before KIM (provides core library)
+KIM does not link against KiLCA. Build it with `make KIM` from the KAMEL root;
+CMake builds the required libraries first.
 
 ## Configuration
-The code is configured with the namelist file */nmls/KIM_config.nml*.
+The code is configured with a namelist file; `nmls/KIM_config.nml` is the
+reference example and the [namelist reference](nmls/README.md) describes every
+option. `KIM.x` takes the namelist path as its only argument.
+
+For `grid_spacing_rg` or `grid_spacing_xl` set to `adaptive` or
+`non-equidistant`, the generated physical nodes include `r_min` and `r_plas`
+exactly. Interior nodes retain the Gaussian refinement around the signed
+rational surface; the final step is shortened to the requested outer
+boundary. A terminal remainder within an accumulated coordinate-roundoff
+allowance is merged into that final step; a resolved short cell is retained.
+The allowance accounts for the number of coordinate additions, not only the
+last addition. It does not bound errors in the nonlinear monitor. A merge
+is rejected if its allowance is not small relative to the local step.
+Cell centers lie strictly inside their accepted cells.
+Earlier adaptive outputs could extend beyond `r_plas`; those outputs used
+a different physical boundary and must be interpreted with their saved
+coordinates.
+
+The nominal `rg_space_dim` and `l_space_dim` set the spacing scale, rather
+than an exact adaptive node count. The two meshes have separate spacing
+selectors and share `ampl_res`, `width_res` and `hrmax_scaling`. Invalid
+nonfinite controls, nonpositive width or spacing scale, and spacing factors
+that cannot stay positive are rejected. Endpoint-preserving refinement
+does not by itself establish response convergence. The inherited
+gyroaveraged virtual-hat extension at field boundaries is unchanged.
 
 For `type_of_run = 'electrostatic_periodic'`, the HDF5 `/fields` group contains
 the total parallel current `jpar`, the electron contribution `jpar_e`, the
@@ -74,35 +98,26 @@ FLR2 approximation of KIM's non-local integral kernel and global Poisson
 solver.
 
 ## Compilation
-To compile the code:
+From the KAMEL repository root:
 ```
-make
+make KIM
 ```
+The executable is installed as `build/install/bin/KIM.x`.
 
 The complex region-root finder behind `WKB_dispersion_solver='region_roots'` is provided by fortnum and requires a working LAPACK installation.
 
 ## WKB Dispersion Solver
 
 Solves the kinetic dispersion relation D(k_r) = 0 for complex radial wavenumber k_r at each radial grid point.
-
-### Configuration (KIM_config.nml)
-
-```fortran
-&WKB_dispersion
-  WKB_dispersion_solver = 'Muller'  ! 'Muller' or 'region_roots'
-  WKB_dispersion_mode = 'KIM'       ! 'KIM' (full Bessel) or 'FLRE' (finite Larmor radius expansion)
-/
-```
+Select it with `type_of_run = 'WKB_dispersion'` and configure it in the
+`&WKB_DISPERSION` group; see the [namelist reference](nmls/README.md#wkb_dispersion)
+for all options.
 
 ### Solvers
 
 **Muller** (recommended): Iterative root finder using previous root as initial guess. Reliable branch tracking.
 
-**region_roots**: Contour integration + Newton refinement via fortnum `complex_region_roots`. Per-branch tracking with configurable parameters in the `&wkb_dispersion` namelist:
-- `WKB_max_tracked_branches = 4` - Maximum simultaneous branches
-- `WKB_branch_search_halfwidth = 1.5` - Search window per branch
-- `WKB_broad_search_halfwidth = 5.0` - Initial discovery window
-- `WKB_broad_search_interval = 0` - Broad discovery every N grid points; 0 means only when starting or all branches are lost
+**region_roots**: Contour integration + Newton refinement via fortnum `complex_region_roots`, with per-branch tracking.
 
 ### Output
 
@@ -116,7 +131,21 @@ Python implementation using cxroots: `python/KIMpy/wkb.py`
 
 ## References
 
+M. Markl, S. V. Kasilov and C. G. Albert, *Integral ion Larmor radius treatment in the linear
+plasma response to resonant magnetic perturbations*, J. Plasma Phys. (2026, accepted).
+
 P. Kravanja, M. Van Barel, O. Ragos, M.N. Vrahatis, F.A. Zafiropoulos,
 *ZEAL: A mathematical software package for computing zeros of analytic functions*,
 Computer Physics Communications **124** (2000) 212-232.
 [doi:10.1016/S0010-4655(99)00429-4](https://doi.org/10.1016/S0010-4655(99)00429-4)
+
+## Zero-FLR electron kernel
+
+The active zero-FLR electron kernel uses the P1 hat basis (`spline_base=1`).
+It integrates each existing center-constant prefactor over its complete
+physical background cell, splitting hat products at field knots. The
+`1/(4*pi)` factor and gyroaveraged virtual endpoint hats are retained.
+This changes the earlier center-trapezoid numerical integration; comparisons
+must state which source and saved grids were used. Variable prefactor
+sampling still requires a resolution study. Higher-order electron bases
+are not implemented and are rejected in this path.

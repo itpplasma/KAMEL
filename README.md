@@ -12,7 +12,7 @@ interfaces.
 
 | Component | Purpose | Documentation |
 | --- | --- | --- |
-| KiLCA | Cylindrical kinetic response solver with finite-Larmor-radius effects | [KiLCA/README](KiLCA/README) |
+| KiLCA | Cylindrical kinetic response solver with finite-Larmor-radius effects | [KiLCA/README.md](KiLCA/README.md) |
 | KIM | Non-local integral plasma-response model, including global and forced-periodic electrostatic solvers | [KIM/README.md](KIM/README.md) |
 | QL-Balance | One-dimensional quasilinear transport solver using KIM or KiLCA response fields | [QL-Balance/README.md](QL-Balance/README.md) |
 
@@ -29,6 +29,45 @@ the [KIM namelist reference](KIM/nmls/README.md) for options and restrictions.
 Data flow between the codes, file formats and units are described in
 [Data.md](Data.md).
 
+## Publications
+
+The physics models and numerical methods are described in the following
+papers. If you use KAMEL in a publication, cite the papers of the codes you
+used.
+
+KiLCA:
+
+- M. F. Heyn, I. B. Ivanov, S. V. Kasilov and W. Kernbichler, *Kinetic
+  modelling of the interaction of rotating magnetic fields with a radially
+  inhomogeneous plasma*, Nucl. Fusion **46**, S159 (2006).
+  [doi:10.1088/0029-5515/46/4/S07](https://doi.org/10.1088/0029-5515/46/4/S07)
+- M. F. Heyn, I. B. Ivanov, S. V. Kasilov, W. Kernbichler, I. Joseph,
+  R. A. Moyer and A. M. Runov, *Kinetic estimate of the shielding of resonant
+  magnetic field perturbations by the plasma in DIII-D*, Nucl. Fusion **48**,
+  024005 (2008).
+  [doi:10.1088/0029-5515/48/2/024005](https://doi.org/10.1088/0029-5515/48/2/024005)
+- I. B. Ivanov, M. F. Heyn, S. V. Kasilov and W. Kernbichler, *Kinetic linear
+  model of the interaction of helical magnetic perturbations with cylindrical
+  plasmas*, Phys. Plasmas **18**, 022501 (2011).
+  [doi:10.1063/1.3551740](https://doi.org/10.1063/1.3551740)
+
+QL-Balance:
+
+- M. F. Heyn et al., *Quasilinear modelling of RMP interaction with a tokamak
+  plasma: application to ASDEX Upgrade ELM mitigation experiments*, Nucl.
+  Fusion **54**, 064005 (2014).
+  [doi:10.1088/0029-5515/54/6/064005](https://doi.org/10.1088/0029-5515/54/6/064005)
+- M. Markl et al., *Kinetic study of the bifurcation of resonant magnetic
+  perturbations for edge localized mode suppression in ASDEX Upgrade*, Nucl.
+  Fusion **63**, 126007 (2023).
+  [doi:10.1088/1741-4326/acf20c](https://doi.org/10.1088/1741-4326/acf20c)
+
+KIM:
+
+- M. Markl, S. V. Kasilov and C. G. Albert, *Integral ion Larmor radius
+  treatment in the linear plasma response to resonant magnetic
+  perturbations*, J. Plasma Phys. (2026, accepted).
+
 ## Prerequisites
 
 The complete build requires:
@@ -37,16 +76,32 @@ The complete build requires:
 - C, C++, and Fortran compilers with OpenMP support.
 - BLAS and LAPACK.
 
+On Ubuntu 24.04 or newer (Ubuntu 22.04 ships CMake 3.22, which is too old):
+
+```sh
+sudo apt-get install git make cmake ninja-build gcc g++ gfortran \
+    libopenblas-dev liblapack-dev python3-venv
+```
+
+On macOS, install the Xcode command line tools (`xcode-select --install`) and
+then, with [Homebrew](https://brew.sh):
+
+```sh
+brew install cmake ninja gcc llvm libomp openblas lapack
+```
+
+The build picks up Homebrew's LLVM `clang` and GNU Fortran automatically. CI
+installs exactly these packages, so the lists stay tested.
+
 The first configuration needs network access. CMake fetches pinned or selected
 versions of fortnum, fortio, FortSparse, SUNDIALS, and libneo. HDF5 and NetCDF
 files are read and written through fortio, so the native HDF5 and NetCDF
 libraries are not linked. The complex error function library libcerf is
 bundled in KIM. Python is optional for the compiled solvers but required for
-KAMELpy and several analysis workflows; its package requirements are listed in
-[`python/requirements.txt`](python/requirements.txt).
+the Python interfaces (see [Python interface](#python-interface)).
 
-CI builds on Ubuntu with GNU compilers. The CMake configuration also contains
-macOS/Homebrew support for LLVM OpenMP and HDF5.
+CI builds and tests on Ubuntu (GNU compilers) and on macOS with Homebrew
+(GNU Fortran, LLVM OpenMP).
 
 The shared QL-Balance/KIM sparse adapter uses native FortSparse real/complex
 pivoted LU; SuperLU, UMFPACK, MUMPS and their helpers are disabled in the fetched
@@ -98,14 +153,22 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ```
 
-To select a libneo branch, tag, or commit, pass `LIBNEO_REF=<ref>` to `make`
-or `-DLIBNEO_REF=<ref>` to CMake. To use a local libneo checkout, use
-`LIBNEO_PATH=<dir>` or `-DLIBNEO_PATH=<dir>`.
+Dependency commits are pinned in `cmake/DependencyPins.cmake` and added
+through [ItpDeps](https://github.com/itpplasma/cmake-deps). To build another
+branch, tag, or commit of a dependency, pass `-DITP_<NAME>_REF=<ref>` to CMake,
+e.g. `-DITP_LIBNEO_REF=<ref>`. To use a local checkout, pass
+`-DFETCHCONTENT_SOURCE_DIR_<NAME>=<dir>`. With `make`, put these flags in
+`CMAKE_ARGS`, e.g. `make all CMAKE_ARGS=-DITP_LIBNEO_REF=<ref>`. They only take
+effect on a fresh configure, so run `make clean` first if `build/` exists.
 
 ## Run
 
-Each solver expects a prepared run directory; the example namelists describe
-the configuration format but are not self-contained plasma datasets.
+The [tutorials](tutorials/README.md) walk through complete, tested example runs
+of KIM (with and without Python), KiLCA and QL-Balance. Each runs in seconds.
+
+Each solver expects a prepared run directory; the example namelists in
+`KIM/nmls/` and `QL-Balance/namelists/` describe the configuration format but
+are not self-contained plasma datasets.
 
 ### KIM
 
@@ -115,11 +178,10 @@ KIM accepts the namelist path as its first argument:
 build/install/bin/KIM.x /path/to/KIM_config.nml
 ```
 
-For the supported Python workflow (electrostatic, forced-periodic electrostatic, and FLR2), install
-and use the separate package:
+For the supported Python workflow (electrostatic, forced-periodic electrostatic, and FLR2), use
+the `kim` package (installation: [Python interface](#python-interface)):
 
 ```sh
-python -m pip install './KIM/python'
 kim --help
 kim validate /path/to/request.json
 kim run /path/to/request.json --executable /absolute/path/to/KIM.x
@@ -167,18 +229,26 @@ make golden
 See [`test/golden/README.md`](test/golden/README.md) before adding a case or
 re-blessing the baseline.
 
+`make pytest` runs the Python checks for the golden-record harness, the
+periodic workflow configuration, and the consistency of the KIM namelist
+reference with the source.
+
 ## Python interface
 
-Install KAMELpy in editable mode from a virtual environment:
+KAMEL has two Python packages: `kim` for KIM (in `KIM/python`) and KAMELpy
+for QL-Balance and KiLCA (in `python/`). Both need Python 3.10 or newer.
+Install them in editable mode into a virtual environment from the repository
+root:
 
 ```sh
-cd python
-make init
-make install
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ./KIM/python -e ./python
 ```
 
-See [`python/README.md`](python/README.md) and the component-specific Python
-READMEs for usage.
+Editable installs find the executables in `build/install/bin/` of this
+checkout. See [`python/README.md`](python/README.md) and the
+[KIM Python API guide](KIM/python/README.md) for usage.
 
 ## Installation
 
@@ -186,6 +256,11 @@ The build stages its executables and libraries below `build/install`. The
 `kim` command belongs to the `kamel-kim` Python package; the solver executable
 is `KIM.x`. If an older setup left a `kim` alias or symlink pointing to `KIM.x`,
 remove it so that the Python command is found (`command -v kim`).
+
+## Developer documentation
+
+Design notes, implementation plans, benchmark records and verification
+reports are collected in [`docs/`](docs/README.md).
 
 ## Contributing
 

@@ -47,7 +47,7 @@ module poisson_solver_m
 
         A_mat = (A_mat + 4.0d0 * pi * K_rho_phi)
 
-        sparse_solve_method = 3  ! SuiteSparse (shared sparse lib does not support SuperLU=1)
+        sparse_solve_method = 3  ! Native pivoted LU without iterative refinement
         sparse_solver_option = 0
 
         call create_rhs_vector(type_br_field, K_rho_B, b_vec)

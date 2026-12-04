@@ -32,16 +32,17 @@ module h5mod
     !> Streaming requires a fresh image: an existing path2out is replaced, not
     !> extended. A restart (readfromtimestep > 0) continues the histories
     !> already stored in path2out, so it keeps the in-memory writer and extends
-    !> the file as before.
+    !> the file as before. ParameterScan does the same: it reads its /factors
+    !> from the path2out prepared by the Python interface.
     subroutine prepare_output_file()
 
         use logger_m, only: log_info
 
-        if (readfromtimestep > 0) then
+        if (readfromtimestep > 0 .or. trim(type_of_run) == 'ParameterScan') then
             h5_stream_write = .false.
             h5_truncate_existing = .false.
             call log_info("    output: extending "//trim(path2out)// &
-                " (restart; in-memory writer)")
+                " (restart or ParameterScan; in-memory writer)")
             return
         end if
         h5_stream_write = .true.

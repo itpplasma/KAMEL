@@ -8,9 +8,10 @@ if(NOT TARGET fortsparse)
     set(FORTSPARSE_ENABLE_UMFPACK_IPC OFF CACHE BOOL "" FORCE)
     set(FORTSPARSE_ENABLE_MUMPS OFF CACHE BOOL "" FORCE)
     set(FORTSPARSE_ENABLE_NATIVE_CUDA OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(fortsparse
+    FetchContent_Declare(
+        fortsparse
         GIT_REPOSITORY https://github.com/lazy-fortran/fortsparse.git
-        GIT_TAG 921ecb33c3b8846108d798783383d27c6bc523e7
+        GIT_TAG a71660aead2fe8c7074bff9c5c1ba0e16df4f3c2
     )
     FetchContent_MakeAvailable(fortsparse)
 endif()

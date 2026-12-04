@@ -10,7 +10,7 @@ if(NOT TARGET fortsparse)
     set(FORTSPARSE_ENABLE_NATIVE_CUDA OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(fortsparse
         GIT_REPOSITORY https://github.com/lazy-fortran/fortsparse.git
-        GIT_TAG d5ab98a8b5d12550eb9aacf795eba97d782f1735
+        GIT_TAG 921ecb33c3b8846108d798783383d27c6bc523e7
     )
     FetchContent_MakeAvailable(fortsparse)
 endif()

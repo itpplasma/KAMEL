@@ -26,10 +26,13 @@ program ql_balance
 
     call read_config
     if (ihdf5IO .eq. 1) then
-        ! Streaming output (fresh file) unless a restart reads from path2out.
+        ! Streaming output (fresh file) unless a restart or ParameterScan reads
+        ! from path2out.
         call prepare_output_file
         ! Start time, git commit and namelist of this run, see run_info.f90.
-        call write_run_info
+        ! Not for ParameterScan: rewriting path2out here drops the bounds
+        ! attributes of the /factors it reads next.
+        if (trim(type_of_run) /= 'ParameterScan') call write_run_info
     end if
     call from_balance_factory_get_balance(type_of_run, balance_instance)
 

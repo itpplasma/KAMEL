@@ -183,7 +183,8 @@ module Krook_kernel_plasma_prefacs_m
             kpar_denom = cmplx(abs(kpar), 0.0_dp, dp)
             z0 = Krook_z0_cc(j, spec, .false.)
         end if
-        rhoT = 0.5d0 * (spec%rho_L(j) + spec%rho_L(j+1))
+        ! signed v_T / omega_c: the drive k_s v_T^2 A1 / omega_c carries the charge sign
+        rhoT = sign(0.5d0 * (spec%rho_L(j) + spec%rho_L(j+1)), spec%omega_c(j))
 
         val = ks_val * rhoT /(kpar_denom * sqrt(2.0d0)) &
             * (&
@@ -211,7 +212,8 @@ module Krook_kernel_plasma_prefacs_m
         ks_val = 0.5d0 * (plasma%ks(j) + plasma%ks(j+1))
         kpar = 0.5d0 * (plasma%kp(j) + plasma%kp(j+1))
         A2 = 0.5d0 * (spec%A2(j) + spec%A2(j+1))
-        rhoT = 0.5d0 * (spec%rho_L(j) + spec%rho_L(j+1))
+        ! signed v_T / omega_c: the drive k_s v_T^2 A1 / omega_c carries the charge sign
+        rhoT = sign(0.5d0 * (spec%rho_L(j) + spec%rho_L(j+1)), spec%omega_c(j))
         use_collisionless = .false.
         if (present(collisionless)) use_collisionless = collisionless
         if (use_collisionless) then
@@ -246,7 +248,8 @@ module Krook_kernel_plasma_prefacs_m
         ks_val = 0.5d0 * (plasma%ks(j) + plasma%ks(j+1))
         kpar = 0.5d0 * (plasma%kp(j) + plasma%kp(j+1))
         A2 = 0.5d0 * (spec%A2(j) + spec%A2(j+1))
-        rhoT = 0.5d0 * (spec%rho_L(j) + spec%rho_L(j+1))
+        ! signed v_T / omega_c: the drive k_s v_T^2 A1 / omega_c carries the charge sign
+        rhoT = sign(0.5d0 * (spec%rho_L(j) + spec%rho_L(j+1)), spec%omega_c(j))
         use_collisionless = .false.
         if (present(collisionless)) use_collisionless = collisionless
         response = cmplx(1.0_dp, 0.0_dp, dp)

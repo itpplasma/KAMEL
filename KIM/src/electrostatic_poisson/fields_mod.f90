@@ -490,7 +490,7 @@ module fields_m
             Br = sum(coef(0, :) * EBdat%Br(ibeg:iend))
 
             do sp=0, plasma%n_species-1
-                rho(i) = plasma%spec(sp)%lambda_D(i)**-2.0d0
+                rho(i) = rho(i) + plasma%spec(sp)%lambda_D(i)**-2.0d0
             end do
 
             rho(i) = rho(i) * (- 1.0d0) / (4.0d0 * pi) * (phi + com_unit * Br * plasma%Er(i) /(plasma%kp(i) * plasma%B0(i)))

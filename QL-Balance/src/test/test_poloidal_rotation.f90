@@ -53,5 +53,19 @@ program test_poloidal_rotation
     if (any(abs(poloidal_rotation_coefficient() - [2.0_dp, -2.0_dp, 0.0_dp, -1.0_dp]) > tol)) &
         error stop 'restart must recover the coefficient'
 
+    ! Near-zero reference gradient (<= 1e-2 max|dT_i/dr|): V_pol / dT_i/dr is not trusted
+    ! there, so V_pol keeps its reference value instead of scaling with a huge C.
+    call reset_poloidal_rotation()
+    call init_poloidal_rotation_coefficient([2.0_dp, 3.0_dp, 5.0_dp], &
+                                            [1.0_dp, 1.0e-4_dp, -1.0_dp])
+    if (any(abs(poloidal_rotation_coefficient() - [2.0_dp, 0.0_dp, -5.0_dp]) > tol)) &
+        error stop 'small gradient must not set C'
+    if (any(abs(poloidal_velocity([1.0_dp, 1.0e-4_dp, -1.0_dp]) &
+                - [2.0_dp, 3.0_dp, 5.0_dp]) > tol)) &
+        error stop 'reference state must be reproduced with a small gradient'
+    if (any(abs(poloidal_velocity([10.0_dp, 1.0e-1_dp, -10.0_dp]) &
+                - [20.0_dp, 3.0_dp, 50.0_dp]) > tol)) &
+        error stop 'V_pol must stay at its reference where C = 0'
+
     write (*, *) 'test_poloidal_rotation passed'
 end program test_poloidal_rotation

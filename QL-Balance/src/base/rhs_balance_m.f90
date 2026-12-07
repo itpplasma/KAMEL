@@ -113,7 +113,8 @@ module rhs_balance_m
     public :: compute_radial_electric_field
     public :: compute_unsmoothed_radial_electric_field
     public :: compute_dot_params_at_point
-    public :: effective_poloidal_velocity, store_poloidal_velocity
+    public :: effective_poloidal_velocity, store_poloidal_velocity, &
+              init_poloidal_rotation_from_state
 
     public :: thermodynamic_forces_t
     public :: species_fluxes_t
@@ -171,6 +172,27 @@ contains
             call init_poloidal_rotation_coefficient(Vth(1:size(dTi_dr)), dTi_dr)
         vpol = poloidal_velocity(dTi_dr)
     end function effective_poloidal_velocity
+
+    subroutine init_poloidal_rotation_from_state(params_in)
+        !! Set C from the input Vth and the unsmoothed dT_i/dr of params_in, replacing any
+        !! earlier C ('neoclassical' only). ParameterScan calls it with the unscaled input
+        !! profiles before the scan loop, so that C does not depend on the scan factors.
+        use control_mod, only: poloidal_rotation_model
+        use grid_mod, only: npoib, ipbeg, ipend, deriv_coef, reint_coef
+        use wave_code_data, only: Vth
+        use poloidal_rotation_m, only: reset_poloidal_rotation, &
+                                       init_poloidal_rotation_coefficient
+        real(dp), dimension(:, :), intent(in) :: params_in
+        real(dp), dimension(:, :), allocatable :: params_boundary, ddr_params
+
+        if (trim(poloidal_rotation_model) /= 'neoclassical') return
+        allocate (params_boundary(size(params_in, 1), npoib))
+        allocate (ddr_params(size(params_in, 1), npoib))
+        call project_params_to_boundary_grid(params_in, ipbeg, ipend, deriv_coef, reint_coef, &
+                                             params_boundary, ddr_params)
+        call reset_poloidal_rotation()
+        call init_poloidal_rotation_coefficient(Vth(1:npoib), ddr_params(4, 1:npoib))
+    end subroutine init_poloidal_rotation_from_state
 
     subroutine store_poloidal_velocity(vpol)
         !! Keep wave_code_data Vth equal to the poloidal velocity in use, so that

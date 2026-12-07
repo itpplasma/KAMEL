@@ -5,7 +5,8 @@ program test_periodic_time_evolution
                       type_of_run, kim_run_type, kim_ion_transport_model, kim_transport_benchmark, &
                            irf, suppression_mode, misalign_diffusion, ihdf5IO, data_verbosity, &
                       write_gyro_current, gyro_current_study, jpar_method, eps, temperature_limit, &
-                           kim_current_floor, kim_current_max_scale, kim_current_relaxation
+                           kim_current_floor, kim_current_max_scale, kim_current_relaxation, &
+                           kim_periodic_initial_drive
     use kim_wave_code_adapter_m, only: kim_initialize, kim_vac_Br, kim_periodic_scale_modes, &
                                        kim_periodic_current_unit, kim_periodic_scale_status, &
                                        kim_embedding_metadata, kim_transition_weights
@@ -122,6 +123,7 @@ program test_periodic_time_evolution
     kim_current_floor = 1.0d-30
     kim_current_max_scale = 1.0d12
     kim_current_relaxation = 0.4d0
+    kim_periodic_initial_drive = 'target'
     temperature_limit = 20.0d0
     eps = 1.0d-8
     factolmax = 2.0d0
@@ -205,7 +207,7 @@ program test_periodic_time_evolution
     end if
     call initialize_periodic_response(stat)
     call require(stat == 0, 'initial periodic response failed')
-    ! Default kim_periodic_initial_drive = 'target': the first accepted
+    ! kim_periodic_initial_drive = 'target': the first accepted
     ! response is normalized to the target current, not the unit drive.
     call require(all(kim_periodic_scale_status == 0), 'initial normalization failed')
     call require(all(periodic_amplitudes%accepted == kim_periodic_scale_modes), &

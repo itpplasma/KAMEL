@@ -9,3 +9,13 @@ jobs:
     uses: itpplasma/.github/.github/workflows/repo-hygiene.yml@04da3fc73d9ead713b93700de7bbf54049b5ac3e
     with:
       hygiene-revision: 04da3fc73d9ead713b93700de7bbf54049b5ac3e
+  purged-history:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Reject history purged on 2026-12-07
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: ci/check_purged_history.sh "$BASE_SHA"

@@ -29,6 +29,13 @@ program test_poloidal_rotation
     ! ... and is proportional to dT_i/dr afterwards (k, geometry fixed).
     if (any(abs(poloidal_velocity(0.5_dp*dTi0) - 0.5_dp*vpol_in) > tol)) &
         error stop 'not proportional to dT_i/dr'
+    ! The reference state is reproduced bit for bit: (V/dT) dT /= V in floating point for
+    ! these values, and KiLCA responds to last-bit changes of Vth at the 1e-7 level.
+    call reset_poloidal_rotation()
+    call init_poloidal_rotation_coefficient([0.7_dp, 1.3_dp, 99745.66_dp], &
+                                            [0.3_dp, 1.1_dp, -2.7_dp])
+    if (any(poloidal_velocity([0.3_dp, 1.1_dp, -2.7_dp]) /= [0.7_dp, 1.3_dp, 99745.66_dp])) &
+        error stop 'reference state must be reproduced exactly'
 
     ! Helper, 'fixed': the input Vth regardless of dT_i/dr.
     allocate (Vth(4))

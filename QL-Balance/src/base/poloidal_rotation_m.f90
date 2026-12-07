@@ -12,10 +12,12 @@ module poloidal_rotation_m
     !! C encodes k from the input Vth (cylinder: k = C e B0^2 / (c B0z), see
     !! rmp_integral_ion_tensor_kamel/scripts/neoclassical_k.py). It is set once, from
     !! the (unsmoothed) ion temperature gradient of the first state the code
-    !! evaluates, so V_pol reproduces the input exactly at t = 0.
+    !! evaluates. V_pol is evaluated as V_pol,ref + C (dT_i/dr - dT_i/dr,ref), the
+    !! same function, so that the reference state gives the input bit for bit (C dT_i/dr
+    !! alone differs from it in the last bits, which KiLCA amplifies to ~1e-7).
     !! Where |dT_i/dr| at the reference state is at most gradient_floor times its maximum
     !! over the grid, V_pol / (dT_i/dr) is not a reliable estimate of C (two independently
-    !! interpolated profiles near a zero crossing): there C = 0 and V_pol stays at the
+    !! interpolated profiles near a zero crossing): there C = 0, so V_pol stays at the
     !! reference value. This bounds C by |V_pol,ref| / (gradient_floor max|dT_i/dr|) and keeps
     !! E0r unchanged at t = 0.
     !! Restart: C is formed from the restart state's stored Vth and T_i; since the
@@ -31,25 +33,26 @@ module poloidal_rotation_m
 
     real(dp), parameter :: gradient_floor = 1.0e-2_dp  !! relative to max|dT_i/dr|
     real(dp), allocatable, save :: coef(:)  !! C = V_pol / (dT_i/dr) [cm/s per (erg/cm)]
-    real(dp), allocatable, save :: vpol_held(:)  !! V_pol where C = 0 [cm/s]
+    real(dp), allocatable, save :: vpol_ref(:)  !! V_pol at the reference state [cm/s]
+    real(dp), allocatable, save :: dTi_dr_ref(:)  !! dT_i/dr at the reference state [erg/cm]
 
 contains
 
-    subroutine init_poloidal_rotation_coefficient(vpol_ref, dTi_dr)
+    subroutine init_poloidal_rotation_coefficient(vpol, dTi_dr)
         !! Set C from a reference V_pol profile and dT_i/dr [erg/cm] on the same grid.
-        real(dp), intent(in) :: vpol_ref(:), dTi_dr(:)
+        real(dp), intent(in) :: vpol(:), dTi_dr(:)
         real(dp) :: threshold
-        if (size(vpol_ref) /= size(dTi_dr)) &
+        if (size(vpol) /= size(dTi_dr)) &
             error stop 'init_poloidal_rotation_coefficient: size mismatch'
         call reset_poloidal_rotation()
-        allocate (coef(size(dTi_dr)), vpol_held(size(dTi_dr)))
+        vpol_ref = vpol
+        dTi_dr_ref = dTi_dr
         threshold = gradient_floor*maxval(abs(dTi_dr))
+        allocate (coef(size(dTi_dr)))
         where (abs(dTi_dr) > threshold)
-            coef = vpol_ref / dTi_dr
-            vpol_held = 0.0_dp
+            coef = vpol / dTi_dr
         elsewhere
             coef = 0.0_dp
-            vpol_held = vpol_ref
         end where
     end subroutine init_poloidal_rotation_coefficient
 
@@ -63,7 +66,7 @@ contains
         real(dp) :: vpol(size(dTi_dr))
         if (.not. allocated(coef)) error stop 'poloidal_velocity: coefficient not initialised'
         if (size(dTi_dr) /= size(coef)) error stop 'poloidal_velocity: size mismatch'
-        vpol = coef * dTi_dr + vpol_held
+        vpol = vpol_ref + coef * (dTi_dr - dTi_dr_ref)
     end function poloidal_velocity
 
     function poloidal_rotation_coefficient() result(c)
@@ -75,7 +78,8 @@ contains
     subroutine reset_poloidal_rotation()
         !! Forget C (tests; a new run initialises it again).
         if (allocated(coef)) deallocate (coef)
-        if (allocated(vpol_held)) deallocate (vpol_held)
+        if (allocated(vpol_ref)) deallocate (vpol_ref)
+        if (allocated(dTi_dr_ref)) deallocate (dTi_dr_ref)
     end subroutine reset_poloidal_rotation
 
 end module poloidal_rotation_m

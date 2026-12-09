@@ -37,6 +37,12 @@ module periodic_solve_m
 
     public :: solve_periodic, reconstruct_delta_phi, reconstruct_delta_phi_derivative
     public :: dense_solve, reconstruct_jpar, reconstruct_jrad
+    public :: solve_periodic_em, core_integral_weights
+    public :: odd_field_spectrum, core_moment_weights, outer_slope_amplitude
+    public :: layer_dipole_weights
+
+    integer, parameter, public :: PERIODIC_PSI_EXTRAPOLATED = 1
+    integer, parameter, public :: PERIODIC_PSI_RESONANCE = 2
 
 contains
 
@@ -88,6 +94,357 @@ contains
         Phi_m = b
     end subroutine solve_periodic
 
+    !> Coupled Poisson-Ampere solve on the period (electromagnetic periodic layer).
+    !>
+    !> Unknowns: Phi_m and A_m (A = A_parallel), m = -M..M; Br_m = i ks A_m with
+    !> the constant ks = ks(r_m) of the resonant surface (window << r).
+    !>
+    !> Poisson rows (as solve_periodic, Br no longer constant):
+    !>   -k_m^2 Phi_m + 4 pi [Kphi Phi + KB Br]_m = -4 pi Bpar KBpar(m, 0).
+    !> Ampere rows m /= 0 (nabla_perp^2 A = -(4 pi/c) j, KIM convention):
+    !>   -(k_m^2 + ks^2) A_m + (4 pi/c) (j_m - j_0 e_m) = 0,
+    !>   e_m = exp(-i k_m (r_m + L/2)).
+    !> The net window current L j_0 is returned by a compensating sheet at the
+    !> period boundary r_m + L/2 (inside the transition band). Likewise the
+    !> dipole moment of the layer, P = int s(r) (r - r_m) j dr: a periodic
+    !> field turns the step (4 pi/c) P that P produces between the far sides
+    !> into a uniform slope -(4 pi/c) P/L; the compensating odd field
+    !> +(4 pi/c) (P/L) g (g = r - r_m on the core, odd_field_spectrum; sources
+    !> in the transition band) removes it, so that the core sees the local
+    !> kink convolution of its current only. The core mask s (1 on the core,
+    !> -> 0 at the period edge, as in odd_field_spectrum) excludes the
+    !> transition-band currents (image resonance at the period edge, next to
+    !> the return sheet), whose lever arm about r_m is not defined. Inside the core
+    !> the plasma current then produces its local field only (kink convolution,
+    !> up to O((ks L)^2)); its far field belongs to the outer region and enters
+    !> through the Delta' matching of the k_r = 0 amplitude in QL-Balance.
+    !> Row m = 0 fixes the outer amplitude psi = Br_ref/(i ks):
+    !>   PERIODIC_PSI_EXTRAPOLATED: even part of A at r_m +- x_a extrapolated
+    !>     back to r_m along the kink of the core current,
+    !>     [A(r_m+x_a) + A(r_m-x_a)]/2 + (2 pi/c) x_a J_core = psi,
+    !>     J_core = int_{r_m-x_a}^{r_m+x_a} j dr (asymptotic matching value,
+    !>     requires the current layer to lie inside +-x_a);
+    !>   PERIODIC_PSI_RESONANCE: A(r_m) = psi.
+    !> With j = 0 both give Br = Br_ref (the electrostatic periodic solution).
+    !>
+    !> Optional outer odd field (g_m present): the external, current-free field
+    !> A_ext = S g(r), g = r - r_m on the core (odd_field_spectrum; its sources
+    !> lie in the transition band), is added to the field the plasma sees.
+    !> The solution above is then the S = 0 response, and Phi_S, Br_S return
+    !> the response to unit S (A units per cm) with psi = 0 and no Bparallel
+    !> drive; Br_S includes the external field itself. Both share one
+    !> factorization. The physical response is (Phi, Br) + S (Phi_S, Br_S).
+    subroutine solve_periodic_em(Kphi, KB, Kjphi, KjB, L, M, r_m, x_a, ks, Br_ref, &
+            psi_definition, Phi_m, Br_m, info, KBparallel, KjBparallel, Bparallel_const, &
+            g_m, Phi_S, Br_S)
+        use constants_m, only: pi, sol, com_unit
+
+        complex(dp), intent(in) :: Kphi(:,:), KB(:,:), Kjphi(:,:), KjB(:,:)
+        real(dp), intent(in) :: L, r_m, x_a, ks
+        integer, intent(in) :: M, psi_definition
+        complex(dp), intent(in) :: Br_ref
+        complex(dp), allocatable, intent(out) :: Phi_m(:), Br_m(:)
+        integer, intent(out) :: info
+        complex(dp), intent(in), optional :: KBparallel(:,:), KjBparallel(:,:)
+        complex(dp), intent(in), optional :: Bparallel_const
+        complex(dp), intent(in), optional :: g_m(:)
+        complex(dp), allocatable, intent(out), optional :: Phi_S(:), Br_S(:)
+
+        complex(dp), allocatable :: A(:,:), b(:), e(:), w_core(:), j_row(:), bs(:), rhs(:,:)
+        complex(dp), allocatable :: jg(:), gd(:), d_dip(:), dip_row(:)
+        complex(dp) :: cdip
+        complex(dp) :: alpha, bpar, jbpar0, g_even
+        real(dp) :: k
+        integer :: dim, mm, im, i0, row
+        integer, allocatable :: ipiv(:)
+        logical :: slope
+
+        if ((present(KBparallel) .neqv. present(Bparallel_const)) .or. &
+                (present(KjBparallel) .neqv. present(Bparallel_const))) then
+            error stop 'solve_periodic_em requires Bparallel matrices and drive together'
+        end if
+        if (abs(ks) <= tiny(1.0_dp)) error stop 'solve_periodic_em requires ks /= 0'
+        if (psi_definition /= PERIODIC_PSI_EXTRAPOLATED .and. &
+                psi_definition /= PERIODIC_PSI_RESONANCE) then
+            error stop 'solve_periodic_em: unknown psi definition'
+        end if
+        if (psi_definition == PERIODIC_PSI_EXTRAPOLATED .and. &
+                (x_a <= 0.0_dp .or. 2.0_dp*x_a >= L)) then
+            error stop 'solve_periodic_em: x_a must lie in (0, L/2)'
+        end if
+        slope = present(g_m)
+        if (slope .neqv. (present(Phi_S) .and. present(Br_S))) &
+            error stop 'solve_periodic_em: g_m requires Phi_S and Br_S'
+        if (slope) then
+            if (size(g_m) /= 2*M + 1) error stop 'solve_periodic_em: g_m has wrong size'
+        end if
+
+        dim = 2*M + 1
+        i0 = M + 1
+        alpha = com_unit*ks
+        bpar = (0.0_dp, 0.0_dp)
+        if (present(Bparallel_const)) bpar = Bparallel_const
+        allocate(A(2*dim, 2*dim), b(2*dim), e(dim), j_row(2*dim))
+        A = (0.0_dp, 0.0_dp)
+        b = (0.0_dp, 0.0_dp)
+        do mm = -M, M
+            e(mm + i0) = exp(-com_unit*2.0_dp*pi*real(mm, dp)/L*(r_m + 0.5_dp*L))
+        end do
+
+        ! Poisson rows
+        A(1:dim, 1:dim) = 4.0_dp*pi*Kphi
+        A(1:dim, dim+1:2*dim) = 4.0_dp*pi*alpha*KB
+        do mm = -M, M
+            im = mm + i0
+            k = 2.0_dp*pi*real(mm, dp)/L
+            A(im, im) = A(im, im) - k*k
+        end do
+        if (bpar /= (0.0_dp, 0.0_dp)) b(1:dim) = -4.0_dp*pi*bpar*KBparallel(:, i0)
+
+        ! Dipole compensation: cP = (4 pi/c) P/L = (4 pi/c) sum_m d_m j_m,
+        ! d_m = (1/L) int s(x) x exp(i k_m (r_m + x)) dx (layer_dipole_weights).
+        gd = odd_field_spectrum(L, M, r_m, x_a)
+        d_dip = layer_dipole_weights(L, M, r_m, x_a)
+        allocate(dip_row(2*dim))
+        dip_row(1:dim) = 4.0_dp*pi/sol*matmul(d_dip, Kjphi)
+        dip_row(dim+1:2*dim) = 4.0_dp*pi/sol*alpha*matmul(d_dip, KjB)
+
+        ! Ampere rows m /= 0 for the plasma part A_p (A_p includes the dipole
+        ! compensation field cP g): -(k^2 + ks^2)(A_p - cP g) + (4 pi/c)(j - j_0 e) = 0
+        do mm = -M, M
+            if (mm == 0) cycle
+            im = mm + i0
+            row = dim + im
+            k = 2.0_dp*pi*real(mm, dp)/L
+            A(row, 1:dim) = 4.0_dp*pi/sol*(Kjphi(im, :) - e(im)*Kjphi(i0, :))
+            A(row, dim+1:2*dim) = 4.0_dp*pi/sol*alpha*(KjB(im, :) - e(im)*KjB(i0, :))
+            A(row, row) = A(row, row) - (k*k + ks*ks)
+            A(row, :) = A(row, :) + (k*k + ks*ks)*gd(im)*dip_row
+            if (bpar /= (0.0_dp, 0.0_dp)) b(row) = -4.0_dp*pi/sol*bpar* &
+                ((KjBparallel(im, i0) - e(im)*KjBparallel(i0, i0)) &
+                + (k*k + ks*ks)*gd(im)*sum(d_dip*KjBparallel(:, i0)))
+        end do
+
+        ! Row m = 0: outer amplitude psi = Br_ref/(i ks)
+        row = dim + i0
+        b(row) = Br_ref/alpha
+        select case (psi_definition)
+        case (PERIODIC_PSI_RESONANCE)
+            do mm = -M, M
+                A(row, dim + mm + i0) = exp(com_unit*2.0_dp*pi*real(mm, dp)/L*r_m)
+            end do
+        case (PERIODIC_PSI_EXTRAPOLATED)
+            do mm = -M, M
+                k = 2.0_dp*pi*real(mm, dp)/L
+                A(row, dim + mm + i0) = 0.5_dp*(exp(com_unit*k*(r_m + x_a)) &
+                    + exp(com_unit*k*(r_m - x_a)))
+            end do
+            ! J_core = w_core . j_m, j_m = Kjphi Phi + alpha KjB A + bpar KjBpar(:,0)
+            w_core = core_integral_weights(L, M, r_m, x_a)
+            j_row(1:dim) = matmul(w_core, Kjphi)
+            j_row(dim+1:2*dim) = alpha*matmul(w_core, KjB)
+            A(row, :) = A(row, :) + 2.0_dp*pi/sol*x_a*j_row
+            if (bpar /= (0.0_dp, 0.0_dp)) then
+                jbpar0 = sum(w_core*KjBparallel(:, i0))*bpar
+                b(row) = b(row) - 2.0_dp*pi/sol*x_a*jbpar0
+            end if
+        end select
+
+        if (.not. slope) then
+            call dense_solve(A, b, info)
+            if (info /= 0) return
+            Phi_m = b(1:dim)
+            Br_m = alpha*b(dim+1:2*dim)
+            return
+        end if
+
+        ! Unit-S right-hand side: the plasma part A_p solves the rows above with
+        ! the response to the external field alpha*g moved to the right.
+        allocate(bs(2*dim))
+        jg = alpha*matmul(KjB, g_m)                  ! plasma current driven by g
+        bs(1:dim) = -4.0_dp*pi*alpha*matmul(KB, g_m)
+        cdip = 4.0_dp*pi/sol*sum(d_dip*jg)
+        do mm = -M, M
+            if (mm == 0) cycle
+            im = mm + i0
+            k = 2.0_dp*pi*real(mm, dp)/L
+            bs(dim + im) = -4.0_dp*pi/sol*(jg(im) - e(im)*jg(i0)) - (k*k + ks*ks)*gd(im)*cdip
+        end do
+        row = dim + i0
+        select case (psi_definition)
+        case (PERIODIC_PSI_RESONANCE)
+            bs(row) = -sum(g_m*exp(com_unit*2.0_dp*pi*[(real(mm, dp), mm = -M, M)]/L*r_m))
+        case (PERIODIC_PSI_EXTRAPOLATED)
+            g_even = (0.0_dp, 0.0_dp)
+            do mm = -M, M
+                k = 2.0_dp*pi*real(mm, dp)/L
+                g_even = g_even + g_m(mm + i0)*0.5_dp*(exp(com_unit*k*(r_m + x_a)) &
+                    + exp(com_unit*k*(r_m - x_a)))
+            end do
+            bs(row) = -g_even - 2.0_dp*pi/sol*x_a*sum(w_core*jg)
+        end select
+
+        allocate(rhs(2*dim, 2), ipiv(2*dim))
+        rhs(:, 1) = b
+        rhs(:, 2) = bs
+        call zgesv(2*dim, 2, A, 2*dim, ipiv, rhs, 2*dim, info)
+        if (info /= 0) return
+        Phi_m = rhs(1:dim, 1)
+        Br_m = alpha*rhs(dim+1:2*dim, 1)
+        Phi_S = rhs(1:dim, 2)
+        Br_S = alpha*(rhs(dim+1:2*dim, 2) + g_m)
+    end subroutine solve_periodic_em
+
+    !> Fourier coefficients g_m of the odd external field profile g(r):
+    !> g = r - r_m on the core |r - r_m| <= x_a, g(r_m) = 0, odd about r_m,
+    !> periodic. g' = (s - <s>)/(1 - <s>), s = 1 on the core and a C-infinity
+    !> step to 0 at the period boundary across the transition band, so the
+    !> external sources (g'' /= 0) lie in the transition band only. Computed by
+    !> an oversampled DFT of g' (spectrally accurate for the smooth step).
+    function odd_field_spectrum(L, M, r_m, x_a) result(g)
+        use constants_m, only: pi, com_unit
+        real(dp), intent(in) :: L, r_m, x_a
+        integer, intent(in) :: M
+        complex(dp) :: g(2*M + 1)
+        real(dp), allocatable :: x(:), sx(:)
+        complex(dp) :: gp
+        real(dp) :: smean, k
+        integer :: n, mm
+
+        call core_mask_samples(L, M, x_a, x, sx)
+        n = size(x)
+        smean = sum(sx)/real(n, dp)
+        sx = (sx - smean)/(1.0_dp - smean)            ! g'
+        g = (0.0_dp, 0.0_dp)
+        do mm = -M, M
+            if (mm == 0) cycle
+            k = 2.0_dp*pi*real(mm, dp)/L
+            gp = sum(sx*exp(-com_unit*k*(r_m + x)))/real(n, dp)
+            g(mm + M + 1) = gp/(com_unit*k)
+        end do
+    end function odd_field_spectrum
+
+    !> Smooth core mask s(x), x = r - r_m on an oversampled midpoint grid of
+    !> the period: s = 1 for |x| <= x_a, C-infinity step to 0 at |x| = L/2.
+    subroutine core_mask_samples(L, M, x_a, x, sx)
+        real(dp), intent(in) :: L, x_a
+        integer, intent(in) :: M
+        real(dp), allocatable, intent(out) :: x(:), sx(:)
+        integer, parameter :: over = 32
+        real(dp) :: t, h
+        integer :: n, j
+
+        if (x_a <= 0.0_dp .or. 2.0_dp*x_a >= L) error stop 'core mask: bad x_a'
+        n = over*(2*M + 1)
+        allocate(x(n), sx(n))
+        h = L/real(n, dp)
+        do j = 1, n
+            x(j) = -0.5_dp*L + (real(j, dp) - 0.5_dp)*h
+            t = (abs(x(j)) - x_a)/(0.5_dp*L - x_a)
+            if (t <= 0.0_dp) then
+                sx(j) = 1.0_dp
+            else if (t >= 1.0_dp) then
+                sx(j) = 0.0_dp
+            else
+                sx(j) = bump(1.0_dp - t)/(bump(1.0_dp - t) + bump(t))
+            end if
+        end do
+    contains
+        pure real(dp) function bump(tt)
+            real(dp), intent(in) :: tt
+            bump = 0.0_dp
+            if (tt > 0.0_dp) bump = exp(-1.0_dp/tt)
+        end function bump
+    end subroutine core_mask_samples
+
+    !> Weights d_m with P/L = sum_m d_m j_m, P = int s(x) x j dx the masked
+    !> dipole moment of j = sum_m j_m exp(i k_m r) about r_m (x = r - r_m).
+    function layer_dipole_weights(L, M, r_m, x_a) result(d)
+        use constants_m, only: pi, com_unit
+        real(dp), intent(in) :: L, r_m, x_a
+        integer, intent(in) :: M
+        complex(dp) :: d(2*M + 1)
+        real(dp), allocatable :: x(:), sx(:)
+        real(dp) :: k
+        integer :: mm
+
+        call core_mask_samples(L, M, x_a, x, sx)
+        do mm = -M, M
+            k = 2.0_dp*pi*real(mm, dp)/L
+            d(mm + M + 1) = sum(sx*x*exp(com_unit*k*(r_m + x)))/real(size(x), dp)
+        end do
+    end function layer_dipole_weights
+
+    !> Weights w_m with int_{r_m-x_a}^{r_m+x_a} f r dr = sum_m w_m f_m for
+    !> f = sum_m f_m exp(i k_m r).
+    function core_moment_weights(L, M, r_m, x_a) result(w)
+        use constants_m, only: pi, com_unit
+        real(dp), intent(in) :: L, r_m, x_a
+        integer, intent(in) :: M
+        complex(dp) :: w(2*M + 1)
+        real(dp) :: k, a, b
+        integer :: mm
+
+        a = r_m - x_a
+        b = r_m + x_a
+        do mm = -M, M
+            if (mm == 0) then
+                w(mm + M + 1) = 0.5_dp*(b*b - a*a)
+            else
+                k = 2.0_dp*pi*real(mm, dp)/L
+                w(mm + M + 1) = antideriv(b) - antideriv(a)
+            end if
+        end do
+    contains
+        complex(dp) function antideriv(r)
+            real(dp), intent(in) :: r
+            ! d/dr [exp(i k r) (r/(i k) + 1/k^2)] = r exp(i k r)
+            antideriv = exp(com_unit*k*r)*(r/(com_unit*k) + 1.0_dp/(k*k))
+        end function antideriv
+    end function core_moment_weights
+
+    !> Two-condition matching of the window to the cylindrical outer region
+    !> with a coil-driven, fully shielded part (docs: em_periodic_outer_slope).
+    !> Outer field near r_res, odd part evaluated at the core edge x_a:
+    !>   jump  [A'] = Delta' psi - 2 I / r,            (Ampere: [A'] = -(4 pi/(c r)) u)
+    !>   mean  S    = D_m psi - I / r,                 D_m = (b_R/a_R + b_L/a_L)/2 + c0 ln x_a
+    !> (in the cylinder the shielded coil solution vanishes inside r_res, so its
+    !> whole slope -2 I / r is on the outer side and its mean is -I / r).
+    !> u = p u1 + S u2, p = psi/psi_unit, u1 = core current of the psi_unit
+    !> response, u2 = core current per unit S. I = target current (c = 1 units).
+    !> Returns p and S/p (the slope that goes with the psi_unit response).
+    subroutine outer_slope_amplitude(u1, u2, psi_unit, delta_prime, d_mean, target, r, &
+            c_light, p, slope_per_p)
+        complex(dp), intent(in) :: u1, u2, psi_unit
+        real(dp), intent(in) :: delta_prime, d_mean, target, r, c_light
+        complex(dp), intent(out) :: p, slope_per_p
+        real(dp) :: pi4
+        pi4 = 4.0_dp*acos(-1.0_dp)
+        p = (2.0_dp*target/r + pi4/(c_light*r*r)*u2*target) &
+            / (pi4/(c_light*r)*(u1 + u2*d_mean*psi_unit) + delta_prime*psi_unit)
+        slope_per_p = d_mean*psi_unit - target/(r*p)
+    end subroutine outer_slope_amplitude
+
+    !> Weights w_m with int_{r_m-x_a}^{r_m+x_a} f dr = sum_m w_m f_m for
+    !> f = sum_m f_m exp(i k_m r).
+    function core_integral_weights(L, M, r_m, x_a) result(w)
+        use constants_m, only: pi, com_unit
+        real(dp), intent(in) :: L, r_m, x_a
+        integer, intent(in) :: M
+        complex(dp) :: w(2*M + 1)
+        real(dp) :: k
+        integer :: mm
+
+        do mm = -M, M
+            if (mm == 0) then
+                w(mm + M + 1) = 2.0_dp*x_a
+            else
+                k = 2.0_dp*pi*real(mm, dp)/L
+                w(mm + M + 1) = exp(com_unit*k*r_m)*2.0_dp*sin(k*x_a)/k
+            end if
+        end do
+    end function core_integral_weights
+
     !> Solve the dense complex system A x = b in place via LAPACK zgesv, using
     !> the same argument pattern as electromagnetic_solver.f90:243. On entry b
     !> is the RHS; on exit b holds the solution and A is LU-overwritten.
@@ -127,8 +484,10 @@ contains
     !>
     !> j_par is then inverse-DFT'd exactly as the potential is:
     !>   j_par(r) = sum_{m=-M}^{M} j_m exp(i k_m r).
+    !> With Br_spectrum (electromagnetic periodic solve) the full Br_m replaces
+    !> the constant drive Br_const.
     function reconstruct_jpar(Kjphi, KjB, Phi_m, Br_const, L, M, r_out, &
-            KjBparallel, Bparallel_const) result(jpar)
+            KjBparallel, Bparallel_const, Br_spectrum) result(jpar)
         complex(dp), intent(in) :: Kjphi(:,:), KjB(:,:)
         complex(dp), intent(in) :: Phi_m(:)
         complex(dp), intent(in) :: Br_const
@@ -136,6 +495,7 @@ contains
         integer, intent(in) :: M
         complex(dp), intent(in), optional :: KjBparallel(:,:)
         complex(dp), intent(in), optional :: Bparallel_const
+        complex(dp), intent(in), optional :: Br_spectrum(:)
         complex(dp) :: jpar(size(r_out))
 
         complex(dp), allocatable :: j_m(:)
@@ -144,7 +504,11 @@ contains
             error stop 'reconstruct_jpar requires Bparallel matrix and drive together'
         end if
 
-        j_m = matmul(Kjphi, Phi_m) + Br_const * KjB(:, M + 1)
+        if (present(Br_spectrum)) then
+            j_m = matmul(Kjphi, Phi_m) + matmul(KjB, Br_spectrum)
+        else
+            j_m = matmul(Kjphi, Phi_m) + Br_const * KjB(:, M + 1)
+        end if
         if (present(KjBparallel)) then
             if (Bparallel_const /= (0.0_dp, 0.0_dp)) &
                 j_m = j_m + Bparallel_const * KjBparallel(:, M + 1)
@@ -176,13 +540,14 @@ contains
     !> Constant Br and optional Bparallel drives occupy only Fourier column m'=0,
     !> as in the Poisson right-hand side and parallel-current reconstruction.
     function reconstruct_jrad(Kjrphi, KjrB, Phi_m, Br_const, L, M, r_out, &
-            KjrBparallel, Bparallel_const) result(jrad)
+            KjrBparallel, Bparallel_const, Br_spectrum) result(jrad)
         complex(dp), intent(in) :: Kjrphi(:,:), KjrB(:,:)
         complex(dp), intent(in) :: Phi_m(:)
         complex(dp), intent(in) :: Br_const
         real(dp), intent(in) :: L, r_out(:)
         integer, intent(in) :: M
         complex(dp), intent(in), optional :: KjrBparallel(:,:), Bparallel_const
+        complex(dp), intent(in), optional :: Br_spectrum(:)
         complex(dp) :: jrad(size(r_out))
 
         complex(dp), allocatable :: j_m(:)
@@ -190,7 +555,11 @@ contains
         if (present(KjrBparallel) .neqv. present(Bparallel_const)) then
             error stop 'KjrBparallel and Bparallel_const must be supplied together'
         end if
-        j_m = matmul(Kjrphi, Phi_m) + Br_const * KjrB(:, M + 1)
+        if (present(Br_spectrum)) then
+            j_m = matmul(Kjrphi, Phi_m) + matmul(KjrB, Br_spectrum)
+        else
+            j_m = matmul(Kjrphi, Phi_m) + Br_const * KjrB(:, M + 1)
+        end if
         if (present(KjrBparallel)) then
             j_m = j_m + Bparallel_const * KjrBparallel(:, M + 1)
         end if

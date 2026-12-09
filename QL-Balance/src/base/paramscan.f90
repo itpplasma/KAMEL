@@ -81,7 +81,8 @@ module paramscan_mod
 
         use transp_coeffs_mod, only: rescale_transp_coeffs_by_ant_fac, &
             compute_antenna_factor_from_Ipar
-        use plasma_parameters, only: alloc_hold_parameters
+        use plasma_parameters, only: alloc_hold_parameters, params
+        use rhs_balance_m, only: init_poloidal_rotation_from_state
 
         implicit none
 
@@ -92,6 +93,8 @@ module paramscan_mod
         print *, ""
 
         call alloc_hold_parameters
+        ! Neoclassical V_pol = C dT_i/dr: C from the unscaled input, not the first scan point
+        call init_poloidal_rotation_from_state(params)
 
         do ifac_n = 1, size(fac_n)
             do ifac_Te = 1, size(fac_Te)

@@ -17,6 +17,31 @@ module control_mod
     real(dp) :: kim_current_floor = 1.0e-30_dp
     real(dp) :: kim_current_max_scale = 1.0e12_dp
     real(dp) :: kim_current_relaxation = 1.0_dp
+    ! Periodic amplitude: 'target_current' fixes int(j_par) to I_par_toroidal;
+    ! 'delta_prime' matches the constant-psi layer to the cylindrical ideal
+    ! outer region (I_par_toroidal = fully shielded limit).
+    character(len=32) :: kim_periodic_matching = 'target_current'
+    ! First periodic TimeEvolution response: 'unit' (default) keeps the
+    ! constant-psi unit drive (Br_ref = 1 G) for the first transport step;
+    ! 'target' normalizes it like every later response.
+    character(len=32) :: kim_periodic_initial_drive = 'unit'
+    ! Gaussian width (std, in radial grid cells) applied to the E x B
+    ! frequency used by the electron drift-kinetic coefficients only;
+    ! 0 = pointwise (default, previous behaviour). Diagnostic switch.
+    real(dp) :: electron_er_smooth_cells = 0.0_dp
+    ! Periodic KIM TimeEvolution: ramp the target current with the coil
+    ! current, I = I_par_toroidal*sqrt(antenna_factor/antenna_factor_max),
+    ! antenna_factor from ramp_up_mode as for KiLCA. .false.: fixed target
+    ! (previous behaviour).
+    logical :: kim_periodic_coil_ramp = .false.
+    ! Ideal wall radius for the outer region [cm]; <= 0: no wall (vacuum decay).
+    real(dp) :: kim_periodic_wall_radius = -1.0_dp
+    ! Poloidal rotation in the radial force balance E0r (Markl 2023 eq. 26):
+    ! 'fixed' (default): the input Vth is held constant; 'neoclassical':
+    ! V_pol = C dT_i/dr with C = Vth_input / dT_i/dr at the initial state
+    ! (neoclassical coefficient k from the input profile, fixed equilibrium;
+    ! poloidal_rotation_m).
+    character(len=32) :: poloidal_rotation_model = 'fixed'
     logical :: kim_transport_benchmark = .false.
     logical :: kim_profiles_from_balance = .true.
     integer, parameter :: kim_max_modes = 100

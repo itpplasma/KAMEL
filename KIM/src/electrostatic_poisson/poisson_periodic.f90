@@ -124,7 +124,7 @@ module rt_electrostatic_periodic_m
 
 
     subroutine compute_periodic_ion_tensor_spectrum(phi_m, br, period, radius, ks, kpar, &
-            vti, nui, omega_ci, omega_mode, om_e, b0, tensor, bparallel)
+            vti, nui, omega_ci, omega_mode, om_e, b0, tensor, bparallel, br_spectrum)
         use KIM_kinds_m, only: dp
         use config_m, only: resolved_ion_ifunc_conservation_model
         use setup_m, only: mphi_max
@@ -134,6 +134,9 @@ module rt_electrostatic_periodic_m
 
         complex(dp), intent(in) :: phi_m(:), br
         complex(dp), intent(in), optional :: bparallel
+        !> Full Br Fourier coefficients (electromagnetic periodic solve); when
+        !> present they replace the constant br at k_r = 0.
+        complex(dp), intent(in), optional :: br_spectrum(:)
         real(dp), intent(in) :: period, radius, ks, kpar, vti, nui, omega_ci
         real(dp), intent(in) :: omega_mode, om_e, b0
         real(dp), intent(out) :: tensor(2,2)
@@ -151,7 +154,15 @@ module rt_electrostatic_periodic_m
             kr(i) = 2.0_dp*pi*real(i-cutoff-1,dp)/period
             fields(1,i) = phi_m(i)*exp(com_unit*kr(i)*radius)
         end do
-        fields(2,cutoff+1) = br
+        if (present(br_spectrum)) then
+            if (size(br_spectrum) /= size(phi_m)) &
+                error stop 'periodic ion tensor: Br and Phi spectra differ in size'
+            do i = 1, size(phi_m)
+                fields(2,i) = br_spectrum(i)*exp(com_unit*kr(i)*radius)
+            end do
+        else
+            fields(2,cutoff+1) = br
+        end if
         if (present(bparallel)) fields(3,cutoff+1) = bparallel
 
         ! Phi_m are Fourier-series amplitudes: Phi(r)=sum Phi_m exp(i*k_m*r).
@@ -208,16 +219,20 @@ module rt_electrostatic_periodic_m
     subroutine compute_periodic_delta_phi(rm, dx_asis, dx_tr, M, n_rg, Br_const, &
             r_out, dPhi, info, jpar, jpar_species, rho_B, rho_B_species, &
             dPhi_dr, jrad, phi_spectrum, Bparallel_const, rho_Bparallel, &
-            rho_Bparallel_species)
+            rho_Bparallel_species, Br_spectrum, ks_res, outer_matching, outer_diagnostics)
         use KIM_kinds_m, only: dp
         use species_m, only: plasma
         use periodic_background_m, only: build_periodic_plasma
         use periodic_assembly_m, only: assemble_periodic_matrices, &
             assemble_periodic_bparallel_matrices
         use periodic_solve_m, only: solve_periodic, reconstruct_delta_phi, &
-            reconstruct_delta_phi_derivative, reconstruct_jpar, reconstruct_jrad
+            reconstruct_delta_phi_derivative, reconstruct_jpar, reconstruct_jrad, &
+            solve_periodic_em, PERIODIC_PSI_EXTRAPOLATED, PERIODIC_PSI_RESONANCE, &
+            odd_field_spectrum, core_moment_weights, outer_slope_amplitude
+        use constants_m, only: sol, com_unit
         use config_m, only: periodic_match_global_kernel_approximations, &
-            periodic_calculate_radial_current
+            periodic_calculate_radial_current, periodic_electromagnetic, &
+            periodic_em_psi_definition
         use flr2_fourier_kernel_m, only: set_global_kernel_approximations
 
         real(dp),    intent(in)  :: rm, dx_asis, dx_tr
@@ -235,7 +250,23 @@ module rt_electrostatic_periodic_m
         complex(dp), intent(in), optional :: Bparallel_const
         complex(dp), allocatable, intent(out), optional :: rho_Bparallel(:)
         complex(dp), allocatable, intent(out), optional :: rho_Bparallel_species(:,:)
+        !> Fourier coefficients Br_m of the radial field (constant drive: Br_const
+        !> at m = 0 only; electromagnetic: solved) and ks at the resonance.
+        complex(dp), allocatable, intent(out), optional :: Br_spectrum(:)
+        real(dp), intent(out), optional :: ks_res
+        !> Two-condition outer matching (EM only): [Delta', D_m, I, r_res] with
+        !> Delta' = jump, D_m = mean one-sided b/a + c0 ln(dx_asis), I the
+        !> target current (c = 1 units). The returned solution is the response
+        !> to Br_const at the matched odd slope S/p; outer_diagnostics returns
+        !> [p, S/p, u1, u2] (outer_slope_amplitude).
+        real(dp), intent(in), optional :: outer_matching(4)
+        complex(dp), intent(out), optional :: outer_diagnostics(4)
+        complex(dp), allocatable :: g_m(:), Phi_S(:), Br_S(:), w_mom(:), j1(:), j2(:)
+        complex(dp) :: u1, u2, p_amp, slope_per_p, psi_unit
 
+        complex(dp), allocatable :: Br_m(:)
+        real(dp) :: ks_rm
+        integer :: psi_def
         complex(dp), allocatable :: Kphi(:,:), KB(:,:), Kjphi(:,:), KjB(:,:), Phi_m(:)
         complex(dp), allocatable :: Kjrphi(:,:), KjrB(:,:)
         complex(dp), allocatable :: Kjphi_species(:,:,:), KjB_species(:,:,:)
@@ -307,25 +338,78 @@ module rt_electrostatic_periodic_m
                         KBparallel, KjBparallel)
                 end if
             end if
+        end if
+        ks_rm = interp_plasma_ks(rm)
+        if (present(ks_res)) ks_res = ks_rm
+        if (present(outer_matching) .and. (bparallel_active .or. &
+                .not. periodic_electromagnetic)) &
+            error stop 'outer matching requires the electromagnetic solve without Bparallel drive'
+        if (periodic_electromagnetic) then
+            psi_def = PERIODIC_PSI_EXTRAPOLATED
+            if (trim(periodic_em_psi_definition) == 'resonance') psi_def = PERIODIC_PSI_RESONANCE
+            if (bparallel_active) then
+                call solve_periodic_em(Kphi, KB, Kjphi, KjB, L, M, rm, dx_asis, ks_rm, &
+                    Br_const, psi_def, Phi_m, Br_m, info, KBparallel=KBparallel, &
+                    KjBparallel=KjBparallel, Bparallel_const=Bparallel_drive)
+            else if (present(outer_matching)) then
+                if (psi_def /= PERIODIC_PSI_EXTRAPOLATED) &
+                    error stop 'outer matching requires the extrapolated psi'
+                g_m = odd_field_spectrum(L, M, rm, dx_asis)
+                call solve_periodic_em(Kphi, KB, Kjphi, KjB, L, M, rm, dx_asis, ks_rm, &
+                    Br_const, psi_def, Phi_m, Br_m, info, g_m=g_m, Phi_S=Phi_S, Br_S=Br_S)
+                if (info /= 0) return
+                w_mom = core_moment_weights(L, M, rm, dx_asis)
+                j1 = matmul(Kjphi, Phi_m) + matmul(KjB, Br_m)
+                j2 = matmul(Kjphi, Phi_S) + matmul(KjB, Br_S)
+                u1 = sum(w_mom*j1)
+                u2 = sum(w_mom*j2)
+                psi_unit = Br_const/(com_unit*ks_rm)
+                call outer_slope_amplitude(u1, u2, psi_unit, outer_matching(1), &
+                    outer_matching(2), outer_matching(3), outer_matching(4), sol, &
+                    p_amp, slope_per_p)
+                Phi_m = Phi_m + slope_per_p*Phi_S
+                Br_m = Br_m + slope_per_p*Br_S
+                if (present(outer_diagnostics)) &
+                    outer_diagnostics = [p_amp, slope_per_p, u1, u2]
+            else
+                call solve_periodic_em(Kphi, KB, Kjphi, KjB, L, M, rm, dx_asis, ks_rm, &
+                    Br_const, psi_def, Phi_m, Br_m, info)
+            end if
+        else if (bparallel_active) then
             call solve_periodic(Kphi, KB, L, M, Br_const, Phi_m, info, &
                 KBparallel=KBparallel, Bparallel_const=Bparallel_drive)
         else
             call solve_periodic(Kphi, KB, L, M, Br_const, Phi_m, info)
         end if
         if (info /= 0) return
+        if (.not. periodic_electromagnetic) then
+            allocate(Br_m(2*M + 1))
+            Br_m = (0.0_dp, 0.0_dp)
+            Br_m(M + 1) = Br_const
+        end if
+        if (present(Br_spectrum)) Br_spectrum = Br_m
 
         if (present(phi_spectrum)) phi_spectrum = Phi_m
         dPhi = reconstruct_delta_phi(Phi_m, L, M, r_out)
         if (present(dPhi_dr)) dPhi_dr = reconstruct_delta_phi_derivative(Phi_m, L, M, r_out)
         if (present(rho_B)) then
-            rho_B = reconstruct_delta_phi(Br_const * KB(:, M + 1), L, M, r_out)
+            if (periodic_electromagnetic) then
+                rho_B = reconstruct_delta_phi(matmul(KB, Br_m), L, M, r_out)
+            else
+                rho_B = reconstruct_delta_phi(Br_const * KB(:, M + 1), L, M, r_out)
+            end if
         end if
 
         if (present(rho_B_species)) then
             allocate(rho_B_species(size(r_out), 0:plasma%n_species - 1))
             do sp = 0, plasma%n_species - 1
-                rho_B_species(:, sp) = reconstruct_delta_phi(&
-                    Br_const * KB_species(:, M + 1, sp), L, M, r_out)
+                if (periodic_electromagnetic) then
+                    rho_B_species(:, sp) = reconstruct_delta_phi(&
+                        matmul(KB_species(:, :, sp), Br_m), L, M, r_out)
+                else
+                    rho_B_species(:, sp) = reconstruct_delta_phi(&
+                        Br_const * KB_species(:, M + 1, sp), L, M, r_out)
+                end if
             end do
         end if
 
@@ -353,12 +437,22 @@ module rt_electrostatic_periodic_m
         if (present(jpar_species)) then
             allocate(jpar_species(size(r_out), 0:plasma%n_species - 1))
             do sp = 0, plasma%n_species - 1
-                if (bparallel_active) then
+                if (bparallel_active .and. periodic_electromagnetic) then
+                    jpar_species(:, sp) = reconstruct_jpar(&
+                        Kjphi_species(:, :, sp), KjB_species(:, :, sp), &
+                        Phi_m, Br_const, L, M, r_out, &
+                        KjBparallel=KjBparallel_species(:, :, sp), &
+                        Bparallel_const=Bparallel_drive, Br_spectrum=Br_m)
+                else if (bparallel_active) then
                     jpar_species(:, sp) = reconstruct_jpar(&
                         Kjphi_species(:, :, sp), KjB_species(:, :, sp), &
                         Phi_m, Br_const, L, M, r_out, &
                         KjBparallel=KjBparallel_species(:, :, sp), &
                         Bparallel_const=Bparallel_drive)
+                else if (periodic_electromagnetic) then
+                    jpar_species(:, sp) = reconstruct_jpar(&
+                        Kjphi_species(:, :, sp), KjB_species(:, :, sp), &
+                        Phi_m, Br_const, L, M, r_out, Br_spectrum=Br_m)
                 else
                     jpar_species(:, sp) = reconstruct_jpar(&
                         Kjphi_species(:, :, sp), KjB_species(:, :, sp), &
@@ -368,18 +462,32 @@ module rt_electrostatic_periodic_m
         end if
 
         if (present(jpar)) then
-            if (bparallel_active) then
+            if (bparallel_active .and. periodic_electromagnetic) then
+                jpar = reconstruct_jpar(Kjphi, KjB, Phi_m, Br_const, L, M, &
+                    r_out, KjBparallel=KjBparallel, &
+                    Bparallel_const=Bparallel_drive, Br_spectrum=Br_m)
+            else if (bparallel_active) then
                 jpar = reconstruct_jpar(Kjphi, KjB, Phi_m, Br_const, L, M, &
                     r_out, KjBparallel=KjBparallel, &
                     Bparallel_const=Bparallel_drive)
+            else if (periodic_electromagnetic) then
+                jpar = reconstruct_jpar(Kjphi, KjB, Phi_m, Br_const, L, M, r_out, &
+                    Br_spectrum=Br_m)
             else
                 jpar = reconstruct_jpar(Kjphi, KjB, Phi_m, Br_const, L, M, r_out)
             end if
         end if
         if (present(jrad) .and. periodic_calculate_radial_current) then
-            if (bparallel_active) then
+            if (bparallel_active .and. periodic_electromagnetic) then
+                jrad = reconstruct_jrad(Kjrphi, KjrB, Phi_m, Br_const, L, M, r_out, &
+                    KjrBparallel=KjrBparallel, Bparallel_const=Bparallel_drive, &
+                    Br_spectrum=Br_m)
+            else if (bparallel_active) then
                 jrad = reconstruct_jrad(Kjrphi, KjrB, Phi_m, Br_const, L, M, r_out, &
                     KjrBparallel=KjrBparallel, Bparallel_const=Bparallel_drive)
+            else if (periodic_electromagnetic) then
+                jrad = reconstruct_jrad(Kjrphi, KjrB, Phi_m, Br_const, L, M, r_out, &
+                    Br_spectrum=Br_m)
             else
                 jrad = reconstruct_jrad(Kjrphi, KjrB, Phi_m, Br_const, L, M, r_out)
             end if
@@ -460,6 +568,27 @@ module rt_electrostatic_periodic_m
         rhoLx = sum(coef(0, :) * plasma_in%spec(sp)%rho_L(ibeg:iend))
     end function interp_species_rho_L
 
+    !> ks of the current (window) plasma at x, 4-point Lagrange.
+    real(dp) function interp_plasma_ks(x) result(ksx)
+        use KIM_kinds_m, only: dp
+        use species_m, only: plasma
+        real(dp), intent(in) :: x
+        integer, parameter :: nlagr = 4, nder = 0
+        real(dp) :: coef(0:nder, nlagr)
+        integer :: gs, ir, ibeg, iend
+
+        gs = plasma%grid_size
+        call binsrc(plasma%r_grid, 1, gs, x, ir)
+        ibeg = max(1, ir - nlagr / 2)
+        iend = ibeg + nlagr - 1
+        if (iend > gs) then
+            iend = gs
+            ibeg = iend - nlagr + 1
+        end if
+        call plag_coeff(nlagr, nder, x, plasma%r_grid(ibeg:iend), coef)
+        ksx = sum(coef(0, :) * plasma%ks(ibeg:iend))
+    end function interp_plasma_ks
+
     !> Global setup, identical to the electrostatic run-type's init: build the
     !> grids and equilibrium and populate the GLOBAL plasma. run() reads the
     !> resonance rm and the representative rho_L(rm) from that global plasma
@@ -508,7 +637,14 @@ module rt_electrostatic_periodic_m
                             periodic_kmax_scale, periodic_n_rg, hdf5_output, &
                             periodic_match_global_kernel_approximations, &
                             periodic_Bparallel_ratio, turn_off_electrons, turn_off_ions, &
-                            output_path, periodic_calculate_ion_tensor
+                            output_path, periodic_calculate_ion_tensor, &
+                            periodic_electromagnetic, periodic_em_psi_definition, &
+                            periodic_outer_slope, periodic_outer_target_current, &
+                            periodic_outer_wall_radius
+        use periodic_solve_m, only: reconstruct_delta_phi
+        use equilibrium_m, only: B0z_eq => B0z, B0th_eq => B0th
+        use cylindrical_delta_prime_m, only: cylindrical_delta_prime, delta_prime_result_t, &
+            DELTA_PRIME_OK
         use setup_m, only: Br_boundary_re, Br_boundary_im, m_mode, n_mode, R0, omega
         use species_m, only: plasma
         use grid_m, only: rg_grid
@@ -527,12 +663,16 @@ module rt_electrostatic_periodic_m
         complex(dp), allocatable :: rho_B(:), rho_B_species(:,:), rho_B_i(:)
         complex(dp), allocatable :: rho_Bparallel(:), rho_Bparallel_species(:,:)
         complex(dp), allocatable :: rho_Bparallel_i(:)
-        complex(dp), allocatable :: phi_spectrum(:)
-        real(dp) :: tensor_local(2,2)
+        complex(dp), allocatable :: phi_spectrum(:), br_spectrum(:)
+        real(dp) :: tensor_local(2,2), ks_rm
+        complex(dp) :: br_at_rm
         complex(dp) :: Br_const, Bparallel_const
         real(dp), allocatable :: r_win(:)
         real(dp) :: rm, rhoL_rm, dx_asis, dx_tr, L, k_max
         integer :: M, n_rg, info, i, reference_species, sp
+        type(delta_prime_result_t) :: outer
+        real(dp) :: outer_matching(4), d_mean
+        complex(dp) :: outer_diag(4)
 
         ! 1. Locate the resonant surface rm = r_res (q = -m/n) on the global plasma.
         call kim_prepare_resonances
@@ -541,6 +681,22 @@ module rt_electrostatic_periodic_m
             error stop "electrostatic_periodic: resonance not found"
         end if
         rm = r_res
+
+        ! 1b. Outer region (two-condition matching): one-sided Delta' from the
+        ! global equilibrium, before build_periodic_plasma redirects the plasma
+        ! onto the window (same inputs as QL-Balance's Delta' matching).
+        if (periodic_outer_slope) then
+            if (.not. (periodic_outer_target_current > 0.0_dp)) &
+                error stop 'electrostatic_periodic: outer slope needs a positive target current'
+            if (size(plasma%r_grid) /= size(B0z_eq) .or. size(B0th_eq) /= size(B0z_eq)) &
+                error stop 'electrostatic_periodic: equilibrium and plasma grids differ'
+            call cylindrical_delta_prime(plasma%r_grid, B0z_eq, B0th_eq, R0, m_mode, n_mode, &
+                outer, r_wall=periodic_outer_wall_radius)
+            if (outer%status /= DELTA_PRIME_OK) then
+                print *, "Error (electrostatic_periodic): Delta' status ", outer%status
+                error stop "electrostatic_periodic: outer Delta' failed"
+            end if
+        end if
 
         ! 2. Select the largest Larmor radius among the species that the FP
         ! kernel will actually assemble. This keeps the full response of every
@@ -574,6 +730,15 @@ module rt_electrostatic_periodic_m
                  " dx_tr [cm] = ", dx_tr, " L [cm] = ", L
         print *, "electrostatic_periodic: k_max [1/cm] = ", k_max, &
                  " M = ", M, " n_rg = ", n_rg
+        if (periodic_outer_slope) then
+            d_mean = 0.5_dp*(outer%delta_prime_right + outer%delta_prime_left) &
+                + outer%c0*log(dx_asis)
+            outer_matching = [outer%delta_prime, d_mean, periodic_outer_target_current, rm]
+            print *, "electrostatic_periodic: outer Delta'*r = ", outer%delta_prime*rm, &
+                " right*r = ", outer%delta_prime_right*rm, " left*r = ", &
+                outer%delta_prime_left*rm, " c0*r = ", outer%c0*rm, " D_m*r = ", d_mean*rm, &
+                " r_res(outer) = ", outer%r_res
+        end if
         print *, "electrostatic_periodic: match global kernel approximations = ", &
                  periodic_match_global_kernel_approximations
         call write_periodic_scale_metadata(reference_species, &
@@ -594,11 +759,25 @@ module rt_electrostatic_periodic_m
         ! periodic core. It does NOT error stop on a singular solve; do it here.
         Br_const = cmplx(Br_boundary_re, Br_boundary_im, dp)
         Bparallel_const = periodic_Bparallel_ratio * Br_const
-        call compute_periodic_delta_phi(rm, dx_asis, dx_tr, M, n_rg, Br_const, &
-            r_win, dPhi, info, jpar, jpar_species, rho_B, rho_B_species, &
-            dPhi_dr=dPhi_dr, jrad=jrad, phi_spectrum=phi_spectrum, &
-            Bparallel_const=Bparallel_const, rho_Bparallel=rho_Bparallel, &
-            rho_Bparallel_species=rho_Bparallel_species)
+        if (.not. periodic_outer_slope) then
+            call compute_periodic_delta_phi(rm, dx_asis, dx_tr, M, n_rg, Br_const, &
+                r_win, dPhi, info, jpar, jpar_species, rho_B, rho_B_species, &
+                dPhi_dr=dPhi_dr, jrad=jrad, phi_spectrum=phi_spectrum, &
+                Bparallel_const=Bparallel_const, rho_Bparallel=rho_Bparallel, &
+                rho_Bparallel_species=rho_Bparallel_species, Br_spectrum=br_spectrum, &
+                ks_res=ks_rm)
+        else
+            call compute_periodic_delta_phi(rm, dx_asis, dx_tr, M, n_rg, Br_const, &
+                r_win, dPhi, info, jpar, jpar_species, rho_B, rho_B_species, &
+                dPhi_dr=dPhi_dr, jrad=jrad, phi_spectrum=phi_spectrum, &
+                Bparallel_const=Bparallel_const, rho_Bparallel=rho_Bparallel, &
+                rho_Bparallel_species=rho_Bparallel_species, Br_spectrum=br_spectrum, &
+                ks_res=ks_rm, outer_matching=outer_matching, outer_diagnostics=outer_diag)
+            if (info == 0) print *, "electrostatic_periodic: outer slope matching p = ", &
+                outer_diag(1), " S/p [A per cm] = ", outer_diag(2), " u1 = ", outer_diag(3), &
+                " u2 = ", outer_diag(4), " S x_a/psi = ", &
+                outer_diag(2)*dx_asis*com_unit*ks_rm/Br_const
+        end if
         if (info /= 0) then
             print *, "Error (electrostatic_periodic): solve_periodic failed, info = ", info
             error stop "electrostatic_periodic: periodic solve failed"
@@ -621,7 +800,18 @@ module rt_electrostatic_periodic_m
         EBdat%dx_transition = dx_tr
         EBdat%Phi    = dPhi
         allocate(EBdat%Br(size(dPhi)))
-        EBdat%Br = Br_const
+        if (periodic_electromagnetic) then
+            EBdat%Br = reconstruct_delta_phi(br_spectrum, L, M, r_win)
+            EBdat%Apar = EBdat%Br/(com_unit*ks_rm)
+            br_at_rm = sum(reconstruct_delta_phi(br_spectrum, L, M, [rm]))
+            print *, "electrostatic_periodic: electromagnetic, psi definition = ", &
+                trim(periodic_em_psi_definition), " ks(rm) [1/cm] = ", ks_rm
+            print *, "electrostatic_periodic: Br(rm)/Br_ref = ", br_at_rm/Br_const, &
+                " max|Br/Br_ref - 1| core = ", maxval(abs(EBdat%Br/Br_const - 1.0_dp), &
+                mask=abs(r_win - rm) <= dx_asis)
+        else
+            EBdat%Br = Br_const
+        end if
         allocate(EBdat%Bparallel(size(dPhi)))
         EBdat%Bparallel = Bparallel_const
         allocate(EBdat%Er(size(dPhi)), EBdat%Etheta(size(dPhi)), EBdat%Ez(size(dPhi)))
@@ -645,7 +835,8 @@ module rt_electrostatic_periodic_m
                             phi_spectrum, Br_const, L, r_win(i), plasma%ks(i), plasma%kp(i), &
                             plasma%spec(sp)%vT(i), plasma%spec(sp)%nu(i), &
                             plasma%spec(sp)%omega_c(i), omega, plasma%om_E(i), &
-                            plasma%B0(i), tensor_local, Bparallel_const)
+                            plasma%B0(i), tensor_local, Bparallel_const, &
+                            br_spectrum=br_spectrum)
                         EBdat%D_ion(:, :, i) = EBdat%D_ion(:, :, i) + tensor_local
                     end do
                 end do
@@ -677,6 +868,16 @@ module rt_electrostatic_periodic_m
                 "/fields/Phi", &
                 'Electrostatic potential perturbation Phi, forced-periodicity solution', &
                 'statV')
+            if (periodic_electromagnetic) then
+                call write_complex_profile_abs(EBdat%r_grid, EBdat%Br, rg_grid%npts_b, &
+                    "/fields/Br", &
+                    'Radial magnetic field perturbation Br, periodic Poisson-Ampere solution', &
+                    'G')
+                call write_complex_profile_abs(EBdat%r_grid, EBdat%Apar, rg_grid%npts_b, &
+                    "/fields/Apar", &
+                    'Parallel vector potential Br/(i ks(r_res)), periodic Poisson-Ampere solution', &
+                    'G*cm')
+            end if
             call write_complex_profile_abs(EBdat%r_grid, EBdat%jpar, rg_grid%npts_b, &
                 "/fields/jpar", &
                 'Parallel current density perturbation j_par, forced-periodicity solution', &

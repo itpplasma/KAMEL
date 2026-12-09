@@ -1,6 +1,6 @@
 # KiLCA Integral Model (KIM)
 This is the integral plasma response model based on the code and model Kinetic Linear Cylindrical Approximation (KiLCA).
-The model is described in Markl, Kasilov and Albert, J. Plasma Phys. (2026, accepted); see
+The model is described in Markl, Kasilov and Albert, J. Plasma Phys. **92**, E162 (2026); see
 [Publications](../README.md#publications) for the KAMEL references.
 
 ## Dependencies
@@ -132,7 +132,8 @@ Python implementation using cxroots: `python/KIMpy/wkb.py`
 ## References
 
 M. Markl, S. V. Kasilov and C. G. Albert, *Integral ion Larmor radius treatment in the linear
-plasma response to resonant magnetic perturbations*, J. Plasma Phys. (2026, accepted).
+plasma response to resonant magnetic perturbations*, J. Plasma Phys. **92**, E162 (2026).
+[doi:10.1017/S0022377826102591](https://doi.org/10.1017/S0022377826102591)
 
 P. Kravanja, M. Van Barel, O. Ragos, M.N. Vrahatis, F.A. Zafiropoulos,
 *ZEAL: A mathematical software package for computing zeros of analytic functions*,

@@ -52,7 +52,7 @@ subroutine kim_read_config
 
     namelist /KIM_PROFILES/ coord_type, input_profile_dir, equil_file, geqdsk_file, &
                         n_input_file, Te_input_file, Ti_input_file, Vz_input_file, &
-                        n_file, Te_file, Ti_file, Vz_file, Er_file, q_file
+                        n_file, Te_file, Ti_file, Vz_file, Er_file, q_file, geometry_file
 
     ! Optional group for the forced-periodicity electrostatic run-type. Read
     ! separately (iostat-guarded, below) so config files without it still parse.
@@ -62,7 +62,7 @@ subroutine kim_read_config
                         periodic_calculate_radial_current, periodic_calculate_ion_tensor, &
                         periodic_electromagnetic, periodic_em_psi_definition, &
                         periodic_outer_slope, periodic_outer_target_current, &
-                        periodic_outer_wall_radius
+                        periodic_outer_wall_radius, periodic_filter_order
 
     namelist /KIM_FLR2/ flr2_electron_flr, flr2_ion_flr, &
                         flr2_electron_potential, flr2_ion_potential, &
@@ -96,6 +96,9 @@ subroutine kim_read_config
     read(unit = 77, nml = KIM_IO)
     read(unit = 77, nml = KIM_SETUP)
     read(unit = 77, nml = KIM_GRID)
+    ! geometry_file is optional: reset it so a solver handle cannot inherit
+    ! a previous configuration's host geometry.
+    geometry_file = ''
     read(unit = 77, nml = KIM_PROFILES)
 
     ! Optional KIM_PERIODIC group: reset module state before every read so an
@@ -113,6 +116,7 @@ subroutine kim_read_config
     periodic_outer_slope = .false.
     periodic_outer_target_current = -1.0_dp
     periodic_outer_wall_radius = -1.0_dp
+    periodic_filter_order = 0
     periodic_group_present = namelist_header_present(77, 'KIM_PERIODIC')
     periodic_iomsg = ''
     rewind(unit = 77)
@@ -131,6 +135,10 @@ subroutine kim_read_config
     if (periodic_outer_slope .and. (.not. periodic_electromagnetic .or. &
             trim(periodic_em_psi_definition) /= 'extrapolated')) then
         error stop 'periodic_outer_slope requires periodic_electromagnetic and extrapolated psi'
+    end if
+    if (periodic_filter_order < 0) then
+        write(*,*) 'Invalid periodic_filter_order: ', periodic_filter_order
+        error stop 'periodic_filter_order must be 0 (off) or a positive filter order'
     end if
 
     ! Optional standalone-FLR2 term switches. KIM's background and shared

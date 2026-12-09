@@ -120,7 +120,8 @@ and frozen here.
   zero), so any "root" found is garbage and not backend-reproducible. The eigenmode
   mode is also no longer used. Consequently `fortnum_multiroot_hybrid` (migrated in
   #144) is exercised by no test. Reviving coverage requires a well-conditioned,
-  eigenmode-bearing equilibrium. See the note in `KiLCA/eigmode/calc_eigmode.cpp`.
+  eigenmode-bearing equilibrium. The root search is `find_det_zeros` in
+  `KiLCA/eigmode/eigmode_solve_m.f90` (ported from C++ in #161).
 
 ## Adding an input migration
 

@@ -52,6 +52,13 @@ summed ion contribution `jpar_i`, and one dataset per configured ion species:
 order in `&KIM_species`; consequently, `jpar = jpar_e + jpar_i` and
 `jpar_i = sum(jpar_i1, jpar_i2, ...)`.
 
+By default the periodic run is electrostatic with a constant B_r over the
+period. With `periodic_electromagnetic = .true.` in `&KIM_PERIODIC` it also
+solves Ampère's law, so B_r varies across the layer; `periodic_em_psi_definition`
+fixes the outer amplitude, and `periodic_outer_slope` matches the layer to the
+cylindrical outer region. See the
+[namelist reference](nmls/README.md#kim_periodic).
+
 ## FLR2 run type
 
 Set `type_of_run = 'flr2'` to solve the second-order finite-Larmor-radius

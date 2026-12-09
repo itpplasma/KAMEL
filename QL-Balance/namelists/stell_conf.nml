@@ -1,5 +1,20 @@
+! Stellarator time evolution (type_of_run = 'TimeEvolutionStellarator').
+! The code sets no defaults for this group: give every variable.
 &BALANCE_STELL
  set_momentum_source_to_zero = .true.,
  set_Q_neo_to_zero = .true.,
- update_transport_coefficients = 0
+ update_transport_coefficients = 0,
+ turn_off_heat_sources = .false., ! .true.: set the quasilinear heating qlheat_e, qlheat_i to zero
+ reduce_time_step = .false., ! read but currently unused
+ ! Coil-current modulation, used only with ramp_up_mode = 10 or 11 in &BALANCENML:
+ ! mode 10 ramps up until the bifurcation criterion reaches bif_crit_flattop, holds the
+ ! antenna factor for delta_t_flattop, then modulates it by
+ ! 1 + hyst_mod_amp_fac*sin(2 pi hyst_mod_freq t + hyst_mod_phase) for two periods;
+ ! mode 11 sets antenna_factor_max*(hyst_mod_amp_fac*sin(2 pi hyst_mod_freq t + hyst_mod_phase))**2
+ ! until t_max_ramp_up. Both need hyst_mod_freq > 0.
+ bif_crit_flattop = 0.0,
+ delta_t_flattop = 0.0, ! [s]
+ hyst_mod_amp_fac = 0.0,
+ hyst_mod_freq = 0.0, ! [1/s]
+ hyst_mod_phase = 0.0 ! [rad]
 /

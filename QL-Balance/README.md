@@ -32,6 +32,12 @@ selection) and the `&NEORT` group used by NTV runs. Stellarator runs
 additionally read `stell_conf.nml` (template in
 [`namelists/stell_conf.nml`](namelists/stell_conf.nml)).
 
+Two defaults changed on 2026-12-09 (#446): `poloidal_rotation_model =
+'neoclassical'` lets the poloidal rotation in E_0r follow dT_i/dr, and
+`kim_periodic_initial_drive = 'target'` normalizes the first periodic KIM
+response like every later one. Set `'fixed'` and `'unit'` for the previous
+behaviour.
+
 ### Run types (`type_of_run`)
 
 | Value | Purpose |

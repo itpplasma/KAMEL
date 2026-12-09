@@ -66,7 +66,8 @@ KIM:
 
 - M. Markl, S. V. Kasilov and C. G. Albert, *Integral ion Larmor radius
   treatment in the linear plasma response to resonant magnetic
-  perturbations*, J. Plasma Phys. (2026, accepted).
+  perturbations*, J. Plasma Phys. **92**, E162 (2026).
+  [doi:10.1017/S0022377826102591](https://doi.org/10.1017/S0022377826102591)
 
 ## Prerequisites
 

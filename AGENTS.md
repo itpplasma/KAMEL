@@ -62,15 +62,15 @@ System libraries:
 
 - **OpenMP** - Shared-memory parallelism
 - **LAPACK/BLAS** - Linear algebra
-- **SuperLU** - Sparse direct solver (KIM)
 
 Fetched by CMake at configure time (fortnum, fortio, libneo and NEO-RT commits are pinned in
-`cmake/DependencyPins.cmake`; SUNDIALS and SuiteSparse versions are set in their `cmake/Fetch*.cmake`):
+`cmake/DependencyPins.cmake`; SUNDIALS and FortSparse versions are set in their `cmake/Fetch*.cmake`):
 
+- **FortSparse** - Native pivoted sparse LU (QL-Balance and KIM)
 - **fortnum** - Numerical core (special functions, quadrature, ODE, root finding)
 - **fortio** - HDF5 and NetCDF file I/O; the native HDF5/NetCDF libraries are not linked
 - **libneo**, **NEO-RT** - Equilibrium/field routines and NTV transport (QL-Balance)
-- **SUNDIALS**, **SuiteSparse** - ODE and sparse solvers
+- **SUNDIALS** - ODE solvers
 
 ### Python Dependencies
 

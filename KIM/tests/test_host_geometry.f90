@@ -257,13 +257,18 @@ contains
         close(unit_out)
     end subroutine write_config
 
-    subroutine write_geometry(path, background, m, metric)
+    subroutine write_geometry(path, background, m, metric, ks_factor)
         use kim_solver_m, only: kim_results_t
         character(*), intent(in) :: path
         type(kim_results_t), intent(in) :: background
         integer, intent(in) :: m
         real(dp), intent(in) :: metric
+        real(dp), intent(in), optional :: ks_factor
         integer :: unit, i
+        real(dp) :: fac
+
+        fac = 1.0_dp
+        if (present(ks_factor)) fac = ks_factor
 
         ! Mode-specific table: kp = m kp_m and ks = m ks_m reproduce KIM's own
         ! screw-pinch values for this (m, n).
@@ -271,7 +276,7 @@ contains
         do i = 1, size(background%r_plasma)
             write(unit, '(7es26.17e3)') background%r_plasma(i), background%B0(i), &
                 background%kp(i) / real(m, dp), 0.0_dp, &
-                background%ks(i) / real(m, dp), 0.0_dp, metric
+                fac * background%ks(i) / real(m, dp), 0.0_dp, metric
         end do
         close(unit)
     end subroutine write_geometry
@@ -285,13 +290,14 @@ contains
         ! [r_min, r_plas] = [3, 67]), so the host table built from the global
         ! background is sampled exactly at its nodes.
         integer, parameter :: npts = 64, m_mode = -6, n_mode = 2
-        type(kim_solver_t) :: reference, same_geometry, stretched
-        type(kim_results_t) :: res_reference, res_same, res_stretched, background
+        type(kim_solver_t) :: reference, same_geometry, stretched, doubled_ks
+        type(kim_results_t) :: res_reference, res_same, res_stretched, background, res_ks2
         type(kim_profiles_t) :: prof
         character(len=1024) :: cwd
-        character(len=:), allocatable :: geometry_same, geometry_stretched
+        character(len=:), allocatable :: geometry_same, geometry_stretched, geometry_ks2
         real(dp) :: frac
-        integer :: i, ierr
+        complex(dp) :: ratio_ref, ratio_ks2
+        integer :: i, ierr, i_res
 
         allocate(prof%r(npts), prof%n(npts), prof%Te(npts), prof%Ti(npts), &
                  prof%q(npts), prof%Er(npts))
@@ -352,6 +358,23 @@ contains
         if (ierr /= KIM_OK) return
         res_stretched = stretched%results()
         call stretched%finalize()
+        ! E_s = -i k_s Phi with the host k_s: doubling k_s doubles E_s / Phi.
+        geometry_ks2 = trim(cwd) // '/host_geometry_ks2_test.dat'
+        call write_geometry(geometry_ks2, background, m_mode, 1.0_dp, ks_factor=2.0_dp)
+        call write_config('KIM_config_host_geometry_ks2.nml', geometry_ks2)
+        call doubled_ks%init('KIM_config_host_geometry_ks2.nml', &
+            run_type='electrostatic_periodic', profiles=prof, stat=ierr)
+        if (ierr == KIM_OK) call doubled_ks%solve(m=m_mode, n=n_mode, stat=ierr)
+        call check('periodic solve with doubled host k_s succeeds', ierr == KIM_OK, passed)
+        if (ierr /= KIM_OK) return
+        res_ks2 = doubled_ks%results()
+        call doubled_ks%finalize()
+        i_res = minloc(abs(res_ks2%r_field - res_ks2%r_resonance), 1)
+        ratio_ref = res_reference%Es(i_res) / res_reference%Phi(i_res)
+        ratio_ks2 = res_ks2%Es(i_res) / res_ks2%Phi(i_res)
+        call check('E_s at the resonance uses the host k_s', &
+            abs(ratio_ks2 - 2.0_dp * ratio_ref) <= 1.0e-3_dp * abs(ratio_ref), passed)
+
         call reset_host_geometry()
         call check('radial metric changes the potential', &
             maxval(abs(res_stretched%Phi - res_reference%Phi)) > &

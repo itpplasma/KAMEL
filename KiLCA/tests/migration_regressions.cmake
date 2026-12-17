@@ -3,7 +3,7 @@ foreach(
     IN
     ITEMS
         test_inout
-        test_zersol_bridge
+        test_eigmode_region_zeros
         test_solver
         test_directory
         test_native_zone_paths

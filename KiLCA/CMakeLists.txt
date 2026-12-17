@@ -152,7 +152,6 @@ include_directories("${CMAKE_CURRENT_SOURCE_DIR}/interp")
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/io")
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/math")
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/math/adapt_grid")
-include_directories("${CMAKE_CURRENT_SOURCE_DIR}/math/zersol-0.0.0/src")
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/mod")
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/mode")
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/progs")
@@ -160,7 +159,7 @@ include_directories("${CMAKE_CURRENT_SOURCE_DIR}/solver")
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/spline")
 
 #cpp source files for kilca lib:
-set(kilca_lib_cpp_sources math/zersol-0.0.0/src/zersolc.cpp io/directory.c)
+set(kilca_lib_cpp_sources io/directory.c)
 
 #fortran source files for kilca lib:
 set(kilca_lib_fortran_sources
@@ -191,6 +190,7 @@ set(kilca_lib_fortran_sources
     mode/transforms_m.f90
     mode/zone_m.f90
     mode/mode_data_m.f90
+    eigmode/eigmode_region_m.f90
     eigmode/eigmode_solve_m.f90
     hom_medium/hmedium_zone_m.f90
     imhd/incompressible_m.f90
@@ -299,7 +299,6 @@ target_include_directories(
         ${CMAKE_CURRENT_SOURCE_DIR}/io
         ${CMAKE_CURRENT_SOURCE_DIR}/math
         ${CMAKE_CURRENT_SOURCE_DIR}/math/adapt_grid
-        ${CMAKE_CURRENT_SOURCE_DIR}/math/zersol-0.0.0/src
         ${CMAKE_CURRENT_SOURCE_DIR}/mod
         ${CMAKE_CURRENT_SOURCE_DIR}/mode
         ${CMAKE_CURRENT_SOURCE_DIR}/progs

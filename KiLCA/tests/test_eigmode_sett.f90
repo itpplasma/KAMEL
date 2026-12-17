@@ -63,7 +63,7 @@ program test_eigmode_sett
     write (u, '(a)') '1         #test_roots'
     write (u, '(a)') '0         #flag_debug'
     write (u, '(a)') '#skip'
-    write (u, '(a)') '#ZerSol parameters:'
+    write (u, '(a)') '#Region search parameters:'
     write (u, '(a)') '5         #n_zeros'
     write (u, '(a)') '1         #use_winding'
     write (u, '(a)') '#skip'

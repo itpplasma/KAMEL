@@ -165,7 +165,7 @@ use kilca_shared_m, only: strtol_int, first_token
         !> parsing must tolerate the same malformed/misaligned input the
         !> oracle's read_line_2get_int does, rather than aborting - a real
         !> eigmode.in in the wild (e.g. this port's golden-record fixture) is
-        !> missing the "ZerSol parameters" section (n_zeros/use_winding) that
+        !> missing the region-search section (n_zeros/use_winding) that
         !> read_settings expects, which shifts every subsequent field by two
         !> lines; the oracle silently continues with garbage-but-defined
         !> values (confirmed against the pristine C++ build: n_zeros=4,

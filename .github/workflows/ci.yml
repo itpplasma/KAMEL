@@ -96,7 +96,7 @@ jobs:
           # Keep in sync with "Prerequisites" in README.md.
           sudo apt-get install -y \
             git make cmake ninja-build gcc g++ gfortran \
-            libopenblas-dev liblapack-dev libsuperlu-dev python3-venv
+            libopenblas-dev liblapack-dev python3-venv
           pip install -e './KIM/python[test]' -e ./python pytest
 
       - name: Cache external dependencies
@@ -166,7 +166,7 @@ jobs:
       - name: Install dependencies (macOS)
         run: |
           # Keep in sync with "Prerequisites" in README.md.
-          brew install cmake ninja gcc llvm libomp openblas lapack superlu
+          brew install cmake ninja gcc llvm libomp openblas lapack
           pip install -e ./python pytest
 
       - name: Cache external dependencies

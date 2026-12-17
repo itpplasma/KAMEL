@@ -1,151 +1,102 @@
-! all physical quantities in cgs units
+! Recommended KIM configuration: periodic (local) electrostatic run.
+! Validated production setup of the AUG studies (Er scans, AUG cohort):
+! AUG #33353 at 2.9 s, (m,n) = (7,2). Change m_mode, n_mode, btor, r0
+! and the profile paths for another case; keep the numerics unless a
+! convergence check says otherwise. Option reference: README.md.
+! All physical quantities in CGS units.
 
 &kim_config
     number_of_ion_species = 1
-    read_species_from_namelist = .false.    ! if false, initialize deuterium plasma
-    type_of_run = 'electrostatic'           ! Also: 'flr2', 'flr2_benchmark', 'electromagnetic', 'WKB_dispersion'
-    collision_model = 'FokkerPlanck'        ! 'Krook' (unstable) or 'FokkerPlanck'
-    artificial_debye_case = 0
+    read_species_from_namelist = .false.    ! if false, initialize a single ion species from plasma_type
+    type_of_run = 'electrostatic_periodic'  ! Also: 'electrostatic' (global), 'flr2', 'electromagnetic', 'WKB_dispersion'
+    collision_model = 'FokkerPlanck'
+    ion_collision_model = 'FokkerPlanck'    ! 'collisionless' for collisionless ions
+    ion_temperature_gradient_model = 'full'
+    boole_energy_conservation = .true.
+    collisionless_kpar_epsilon = -1.0       ! causal +i eps pole [1/cm]; set it for collisionless ions
     turn_off_ions = .false.
     turn_off_electrons = .false.
     plasma_type = 'D'                       ! 'D' (deuterium) or 'H' (hydrogen)
     rescale_density = .false.
-    number_density_rescale = 1d-6
     ion_flr_scale_factor = 1.0
-    collision_frequency_scale = 1.0
 /
 
 &wkb_dispersion
-    WKB_dispersion_mode = 'KIM'             ! 'KIM' (full Bessel) or 'FLRE' (finite Larmor radius)
-    WKB_dispersion_solver = 'Muller'        ! 'Muller'
-    WKB_solve_for_kr_squared = .false.      ! If true, solve D(kr^2)=0; if false, solve D(kr)=0
-    WKB_max_tracked_branches = 4            ! Max branches for per-branch tracking
-    WKB_branch_search_halfwidth = 1.5       ! Search half-width per branch
-    WKB_broad_search_halfwidth = 5.0        ! Initial broad search half-width
-    WKB_broad_search_interval = 0           ! Broad search every N points (0=only at start)
-    WKB_root_tolerance = 1.0d-6             ! |f(z)| tolerance for valid roots
-    WKB_verbose = .false.                   ! Verbose dispersion solver output
 /
 
 &kim_io
-    profile_location = './profiles/'        ! path to profile .dat files
+    profile_location = './profiles/'        ! n, Te, Ti, q, Vz, Er .dat files on r_eff [cm]
     output_path = './out/'
     hdf5_input = .false.
-    hdf5_output = .false.
+    hdf5_output = .true.                    ! periodic runs write their fields to HDF5 only
     log_level = 3
     data_verbosity = 1
-    calculate_asymptotics = .true.          ! enable/disable asymptotic (WKB) calculations
-    h5_out_file = ''
+    calculate_asymptotics = .false.
+    h5_out_file = 'out_ES_periodic.h5'
+    write_diagnostics_dat = .true.
 /
 
 &kim_setup
-    btor = -17977.413                       ! magnetic field at the magnetic axis
-    r0 = 165.0                              ! major radius of magnetic axis
-    m_mode = -6                             ! poloidal mode number, sensitive to sign of q (if q>0 use m<0)
-    n_mode = 2                              ! toroidal mode number
+    btor = -17977.413                       ! magnetic field at the magnetic axis [G]
+    r0 = 165.0                              ! major radius of the magnetic axis [cm]
+    m_mode = 7                              ! sign follows q: q < 0 in the KIM convention here, so m > 0
+    n_mode = 2
     omega = 0.0                             ! perturbation frequency
     spline_base = 1                         ! 1: hat function basis
-    type_br_field = 12                      ! various modes, 12: constant Br field
-    collisions_off = .false.                 ! don't use with FokkerPlanck model
+    type_br_field = 12                      ! 12: constant Br
+    Br_boundary_re = 1.0                    ! 1 G: linear response per unit Br
+    Br_boundary_im = 0.0
+    collisions_off = .false.                ! don't use with FokkerPlanck
     set_profiles_constant = 0
-    bc_type = 3                             ! boundary condition. 0: None; 1: zero Neuman left, zero Dirichlet right; 2: Dirichlet left and right
+    bc_type = 3
     mphi_max = 0
 /
 
 &kim_grid
-    r_min = 3.0                             ! minimum calculation radius
-    r_plas = 67.0                           ! maximum calculation radius, must be covered by profiles
-
-    ! scaling parameters for grid generation
-    width_res = 0.5
-    ampl_res = 15.0
-    hrmax_scaling = 1.0
-
-    l_space_dim = 512                       ! actual number of grid points might deviate
-    rg_space_dim = 512                      ! actual number of grid points might deviate
-
-    grid_spacing_rg = "equidistant"            ! "equidistant", "non-equidistant", or "adaptive"
-    grid_spacing_xl = "equidistant"            ! "equidistant", "non-equidistant", or "adaptive"
-    theta_integration = "GaussLegendre"     ! One switch: 'RKF45' or 'QUADPACK' (adaptive), or 'GaussLegendre' (fixed)
-
-    ! RKF45 parameters
-    rkf45_atol = 1.0d-9                     ! Absolute tolerance for RKF45 adaptive integration
-    rkf45_rtol = 1.0d-6                     ! Relative tolerance for RKF45 adaptive integration
-
-    ! QUADPACK parameters (used when theta_integration_method = 'QUADPACK')
-    quadpack_algorithm = 'QAG'              ! 'QAG' or 'QAGS'
-    quadpack_key = 6                        ! Gauss-Kronrod rule: 1-6 (QK15-QK61)
-    quadpack_limit = 500                    ! Max subdivisions
-    quadpack_epsabs = 1.0d-10               ! Absolute tolerance
-    quadpack_epsrel = 1.0d-10               ! Relative tolerance
-    quadpack_use_u_substitution = .true.    ! Use u=sin(theta/2) transformation
-
-    kernel_taper_skip_threshold = 1.0d-6    ! Skip element when taper weight below this
-    Larmor_skip_factor = 5                  ! Scaling factor to reduce number of kernel entries to be calculated
-    gauss_int_nodes_Nx = 31                 ! Gauss integration node points, should be different from Nxp to avoid numerical problems
-    gauss_int_nodes_Nxp = 30                !
-    gauss_int_nodes_Ntheta = 17             ! For GaussLegendre integration of theta
+    r_min = 3.0                             ! first point of the r_eff profiles [cm]
+    r_plas = 63                             ! must be covered by the profiles [cm]
+    width_res = 2.5
+    ampl_res = 70.0
+    hrmax_scaling = 2.5
+    l_space_dim = 225
+    rg_space_dim = 750
+    grid_spacing_rg = 'non-equidistant'
+    grid_spacing_xl = 'non-equidistant'
+    theta_integration = 'GaussLegendre'
+    kernel_taper_skip_threshold = 1.0d-6    ! global kernels only; not used by periodic runs
+    larmor_skip_factor = 100.0
+    gauss_int_nodes_nx = 11
+    gauss_int_nodes_nxp = 10                ! should differ from gauss_int_nodes_nx
+    gauss_int_nodes_ntheta = 7
 /
 
-&KIM_FLR2
-    flr2_electron_flr = .true.
-    flr2_ion_flr = .true.
-    flr2_electron_potential = .true.
-    flr2_ion_potential = .true.
-    flr2_electron_current = .true.
-    flr2_ion_current = .true.
-    flr2_include_potential_in_current = .true.
+&kim_species
+    zi = 1
+    ai = 2
 /
 
-&kim_species ! not used rn
-    zi = 1 !, 2
-    ai = 2 !, 4
-/
-
-&KIM_PROFILES
-    ! Coordinate type for input profiles
-    ! 'auto'      - detect automatically (default)
-    ! 'sqrt_psiN' - profiles are in sqrt(psi/psi_max) coordinates
-    ! 'r_eff'     - profiles are already in effective radius [cm]
-    coord_type = 'auto'
-
-    ! Input directory for raw profiles (when coord_type = 'sqrt_psiN')
-    input_profile_dir = './'
-
-    ! Equilibrium file path (equil_r_q_psi.dat, empty = compute from geqdsk_file)
+&kim_profiles
+    coord_type = 'r_eff'                    ! 'auto', 'sqrt_psiN' or 'r_eff'
+    input_profile_dir = './profiles/'
     equil_file = ''
-
-    ! GEQDSK g-file path (used to compute equilibrium if equil_file is missing)
     geqdsk_file = ''
-
-    ! Input profile filenames (for sqrt_psiN coordinate input)
-    n_input_file = 'n_of_psiN.dat'
-    Te_input_file = 'Te_of_psiN.dat'
-    Ti_input_file = 'Ti_of_psiN.dat'
-    Vz_input_file = 'Vz_of_psiN.dat'
-
-    ! Output profile filenames (in profile_location directory)
     n_file = 'n.dat'
-    Te_file = 'Te.dat'
-    Ti_file = 'Ti.dat'
-    Vz_file = 'Vz.dat'
-    Er_file = 'Er.dat'
+    te_file = 'Te.dat'
+    ti_file = 'Ti.dat'
+    vz_file = 'Vz.dat'
+    er_file = 'Er.dat'
     q_file = 'q.dat'
 /
 
+! Periodic window: M = ceil(kmax_scale*(dr_asis + dr_tr)/pi) = 225 Fourier
+! modes; scales in units of the ion Larmor radius at the resonant surface.
+! The wide transition buffer (dr_tr) keeps boundary artifacts out of I_par.
+! kmax_scale = 44.6 gives k_max ~ 200 1/cm. For AUG #33353, periodic_n_rg
+! = 1024 agrees with 4096 to 0.02 %; 512 is not converged near a resonance.
 &KIM_PERIODIC
-    periodic_dr_asis_scale = 5.0
-    periodic_dr_tr_scale = 10.0
-    periodic_kmax_scale = 5.0
-    periodic_n_rg = 96
-    ! Calculate and return the periodic ion diffusion tensor.
-    periodic_calculate_ion_tensor = .false.
-    ! Assemble/reconstruct radial current; disable to skip its dense matrices.
-    periodic_calculate_radial_current = .false.
-    ! Complex B_parallel/Br drive ratio for the periodic local response.
-    ! Keep zero for a purely radial benchmark; set explicitly for coupled runs.
-    periodic_Bparallel_ratio = (0.0, 0.0)
-    ! Enable only when comparing against the approximated global FEM kernel:
-    ! omit k_s^2 from FLR arguments and use zero electron FLR.
+    periodic_dr_asis_scale = 2.25
+    periodic_dr_tr_scale = 13.53
+    periodic_kmax_scale = 44.6
+    periodic_n_rg = 1024
     periodic_match_global_kernel_approximations = .false.
 /

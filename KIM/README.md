@@ -20,7 +20,8 @@ CMake builds the required libraries first.
 
 ## Configuration
 The code is configured with a namelist file; `nmls/KIM_config.nml` is the
-reference example and the [namelist reference](nmls/README.md) describes every
+recommended configuration (periodic electrostatic run, validated on AUG
+#33353) and the [namelist reference](nmls/README.md) describes every
 option. `KIM.x` takes the namelist path as its only argument.
 
 For `grid_spacing_rg` or `grid_spacing_xl` set to `adaptive` or

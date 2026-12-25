@@ -8,7 +8,6 @@ include(${CMAKE_SOURCE_DIR}/cmake/DependencyPins.cmake)
 
 # Core dependencies
 include(FetchLapack)
-include(FetchSuiteSparse)
 include(FetchSUNDIALS)
 
 # fortnum is the single numerical core for KAMEL (special functions,
@@ -22,6 +21,9 @@ itp_add_dependency(
     TARGET fortnum
 )
 FetchContent_GetProperties(fortnum)
+
+# After fortnum: FortSparse fetches its own fortnum pin when no fortnum target exists.
+include(FetchFortSparse)
 
 if(APPLE)
     execute_process(
@@ -66,8 +68,8 @@ set_target_properties(
         Fortran_MODULE_DIRECTORY "${CMAKE_BINARY_DIR}/OBJS/sparse/"
 )
 
-# Link sparse to SuiteSparse UMFPACK
-target_link_libraries(sparse PUBLIC SuiteSparse::umfpack_wrappers SuiteSparse::umfpack)
+# Native FortSparse is the shared sparse numerical implementation.
+target_link_libraries(sparse PUBLIC fortsparse)
 # Make module directory available
 target_include_directories(sparse PUBLIC "${QLBALANCE_BASE}")
 

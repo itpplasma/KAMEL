@@ -20,6 +20,12 @@ WT="$GOLDEN_ROOT/build_$TAG"
 rm -rf "$WT"; mkdir -p "$WT"
 git -C "$SRC_REPO" worktree prune
 git -C "$SRC_REPO" worktree add -f "$WT/src" "$GITREF"
+# libneo 94f59c17 needs a FortSparse commit that its rewritten history lacks.
+# 32569865 has the same sources with the pins of the new history.
+PINS="$WT/src/cmake/DependencyPins.cmake"
+if [ -f "$PINS" ]; then
+    sed -i.bak 's/94f59c176714c8598ca1b43607a353b29a2ca2a7/32569865525340a5fc06e56b889c3b5b7756edae/' "$PINS"
+fi
 ( cd "$WT/src" \
   && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   && cmake --build build --parallel "$BUILD_JOBS" --target KIM_exe ql-balance.x kilca_normal_exe )

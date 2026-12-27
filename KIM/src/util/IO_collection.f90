@@ -410,21 +410,13 @@ module IO_collection_m
         implicit none
 
         character(*), intent(in) :: filename
-        character(*), optional :: comment, unit
+        character(*), intent(in), optional :: comment, unit
         real(dp), intent(in) :: A(nx, ny)
         integer, intent(in) :: nx, ny
 
         integer :: i, j
 
         if (hdf5_output) then
-
-            if (.not. present(comment)) then
-                comment = ''
-            end if
-
-            if (.not. present(unit)) then
-                comment = ''
-            end if
 
             call h5_add(h5id, filename, A, [1, 1], [nx, ny], comment, unit)
             return
@@ -453,19 +445,11 @@ module IO_collection_m
         integer, intent(in) :: n
         real(dp), intent(in) :: x(n), y(n)
         character(len=*), intent(in) :: filename
-        character(*), optional :: comment, unit
+        character(*), intent(in), optional :: comment, unit
 
         integer :: i
 
         if (hdf5_output) then
-
-            if (.not. present(comment)) then
-                comment = ''
-            end if
-
-            if (.not. present(unit)) then
-                comment = ''
-            end if
 
             call h5_add(h5id, filename, y, [1], [n], comment, unit)
             return
@@ -494,19 +478,11 @@ module IO_collection_m
         real(dp), intent(in) :: x(n)
         complex(dp), intent(in) :: y(n)
         character(len=*), intent(in) :: filename
-        character(*), optional :: comment, unit
+        character(*), intent(in), optional :: comment, unit
 
         integer :: i
 
         if (hdf5_output) then
-
-            if (.not. present(comment)) then
-                comment = ''
-            end if
-
-            if (.not. present(unit)) then
-                comment = ''
-            end if
 
             call h5_add(h5id, filename, y, [1], [n], comment, unit)
             return
@@ -535,7 +511,7 @@ module IO_collection_m
         real(dp), intent(in) :: x(n)
         complex(dp), intent(in) :: y(n)
         character(len=*), intent(in) :: filename
-        character(*), optional :: comment, unit
+        character(*), intent(in), optional :: comment, unit
         character(len=*), intent(in), optional :: output_dir
 
         integer :: i

@@ -124,7 +124,7 @@ interface
 end interface
 
 !fortran: kmat(j,i,n2,n1), C: kmat[n1,n2,i,j]
-complex(dpc), dimension(1:3, 1:3, 0:flre_order, 0:flre_order), intent(out) :: kmat;
+complex(dpc), dimension(1:3, 1:3, 0:flre_order, 0:flre_order), intent(inout) :: kmat;
 
 complex(dpc), dimension(1:3, 1:3, 0:flre_order, 0:flre_order) :: kcpy;
 complex(dpc), dimension(1:3, 1:3) :: mat, summa;
@@ -266,7 +266,7 @@ implicit none;
 
 !fortran: cmat(j,i,s), C: cmat[s,i,j]
 real(dp), intent(in) :: r;
-complex(dpc), dimension(1:3, 1:3, 0:2*flre_order), intent(out) :: cmat;
+complex(dpc), dimension(1:3, 1:3, 0:2*flre_order), intent(inout) :: cmat;
 
 complex(dpc), dimension(1:3, 1:3, 0:2*flre_order) :: ccpy;
 complex(dpc), dimension(1:3, 1:3) :: summa;

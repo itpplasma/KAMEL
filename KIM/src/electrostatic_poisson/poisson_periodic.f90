@@ -228,12 +228,14 @@ module rt_electrostatic_periodic_m
         use periodic_solve_m, only: solve_periodic, reconstruct_delta_phi, &
             reconstruct_delta_phi_derivative, reconstruct_jpar, reconstruct_jrad, &
             solve_periodic_em, PERIODIC_PSI_EXTRAPOLATED, PERIODIC_PSI_RESONANCE, &
-            odd_field_spectrum, core_moment_weights, outer_slope_amplitude
+            odd_field_spectrum, core_moment_weights, outer_slope_amplitude, &
+            reconstruction_filter
         use constants_m, only: sol, com_unit
         use config_m, only: periodic_match_global_kernel_approximations, &
             periodic_calculate_radial_current, periodic_electromagnetic, &
-            periodic_em_psi_definition
+            periodic_em_psi_definition, periodic_filter_order
         use flr2_fourier_kernel_m, only: set_global_kernel_approximations
+        use grid_m, only: rg_grid
 
         real(dp),    intent(in)  :: rm, dx_asis, dx_tr
         integer,     intent(in)  :: M, n_rg
@@ -276,6 +278,7 @@ module rt_electrostatic_periodic_m
         complex(dp), allocatable :: KjBparallel_species(:,:,:)
         complex(dp) :: Bparallel_drive
         real(dp) :: L
+        real(dp) :: sigma(2*M + 1)
         integer :: sp
         logical :: bparallel_active, want_bparallel_species
 
@@ -287,6 +290,9 @@ module rt_electrostatic_periodic_m
 
         call set_global_kernel_approximations(periodic_match_global_kernel_approximations)
         call build_periodic_plasma(rm, dx_asis, dx_tr, n_rg)
+        if (allocated(plasma%radial_metric) .and. periodic_calculate_radial_current) then
+            error stop 'Periodic radial current does not support a host radial metric'
+        end if
         if (periodic_calculate_radial_current) then
             if (present(jpar_species) .and. present(rho_B_species)) then
                 call assemble_periodic_matrices(plasma, L, M, Kphi, KB, Kjphi, KjB, &
@@ -344,6 +350,8 @@ module rt_electrostatic_periodic_m
         if (present(outer_matching) .and. (bparallel_active .or. &
                 .not. periodic_electromagnetic)) &
             error stop 'outer matching requires the electromagnetic solve without Bparallel drive'
+        if (periodic_electromagnetic .and. allocated(plasma%radial_metric)) &
+            error stop 'the electromagnetic periodic solve does not support a host radial metric'
         if (periodic_electromagnetic) then
             psi_def = PERIODIC_PSI_EXTRAPOLATED
             if (trim(periodic_em_psi_definition) == 'resonance') psi_def = PERIODIC_PSI_RESONANCE
@@ -376,8 +384,17 @@ module rt_electrostatic_periodic_m
                     Br_const, psi_def, Phi_m, Br_m, info)
             end if
         else if (bparallel_active) then
+            if (allocated(plasma%radial_metric)) then
+                call solve_periodic(Kphi, KB, L, M, Br_const, Phi_m, info, &
+                    KBparallel=KBparallel, Bparallel_const=Bparallel_drive, &
+                    radial_metric=plasma%radial_metric, r_nodes=rg_grid%xb)
+            else
+                call solve_periodic(Kphi, KB, L, M, Br_const, Phi_m, info, &
+                    KBparallel=KBparallel, Bparallel_const=Bparallel_drive)
+            end if
+        else if (allocated(plasma%radial_metric)) then
             call solve_periodic(Kphi, KB, L, M, Br_const, Phi_m, info, &
-                KBparallel=KBparallel, Bparallel_const=Bparallel_drive)
+                radial_metric=plasma%radial_metric, r_nodes=rg_grid%xb)
         else
             call solve_periodic(Kphi, KB, L, M, Br_const, Phi_m, info)
         end if
@@ -389,14 +406,17 @@ module rt_electrostatic_periodic_m
         end if
         if (present(Br_spectrum)) Br_spectrum = Br_m
 
+        ! The filter acts only on the reconstruction in r; phi_spectrum (used by
+        ! the Fourier-space ion tensor) stays unfiltered.
+        sigma = reconstruction_filter(M, periodic_filter_order)
         if (present(phi_spectrum)) phi_spectrum = Phi_m
-        dPhi = reconstruct_delta_phi(Phi_m, L, M, r_out)
-        if (present(dPhi_dr)) dPhi_dr = reconstruct_delta_phi_derivative(Phi_m, L, M, r_out)
+        dPhi = reconstruct_delta_phi(Phi_m, L, M, r_out, sigma)
+        if (present(dPhi_dr)) dPhi_dr = reconstruct_delta_phi_derivative(Phi_m, L, M, r_out, sigma)
         if (present(rho_B)) then
             if (periodic_electromagnetic) then
-                rho_B = reconstruct_delta_phi(matmul(KB, Br_m), L, M, r_out)
+                rho_B = reconstruct_delta_phi(matmul(KB, Br_m), L, M, r_out, sigma)
             else
-                rho_B = reconstruct_delta_phi(Br_const * KB(:, M + 1), L, M, r_out)
+                rho_B = reconstruct_delta_phi(Br_const * KB(:, M + 1), L, M, r_out, sigma)
             end if
         end if
 
@@ -405,10 +425,10 @@ module rt_electrostatic_periodic_m
             do sp = 0, plasma%n_species - 1
                 if (periodic_electromagnetic) then
                     rho_B_species(:, sp) = reconstruct_delta_phi(&
-                        matmul(KB_species(:, :, sp), Br_m), L, M, r_out)
+                        matmul(KB_species(:, :, sp), Br_m), L, M, r_out, sigma)
                 else
                     rho_B_species(:, sp) = reconstruct_delta_phi(&
-                        Br_const * KB_species(:, M + 1, sp), L, M, r_out)
+                        Br_const * KB_species(:, M + 1, sp), L, M, r_out, sigma)
                 end if
             end do
         end if
@@ -418,7 +438,7 @@ module rt_electrostatic_periodic_m
             rho_Bparallel = (0.0_dp, 0.0_dp)
             if (bparallel_active) then
                 rho_Bparallel = reconstruct_delta_phi(&
-                    Bparallel_drive * KBparallel(:, M + 1), L, M, r_out)
+                    Bparallel_drive * KBparallel(:, M + 1), L, M, r_out, sigma)
             end if
         end if
 
@@ -429,7 +449,7 @@ module rt_electrostatic_periodic_m
                 do sp = 0, plasma%n_species - 1
                     rho_Bparallel_species(:, sp) = reconstruct_delta_phi(&
                         Bparallel_drive * KBparallel_species(:, M + 1, sp), &
-                        L, M, r_out)
+                        L, M, r_out, sigma)
                 end do
             end if
         end if
@@ -442,21 +462,21 @@ module rt_electrostatic_periodic_m
                         Kjphi_species(:, :, sp), KjB_species(:, :, sp), &
                         Phi_m, Br_const, L, M, r_out, &
                         KjBparallel=KjBparallel_species(:, :, sp), &
-                        Bparallel_const=Bparallel_drive, Br_spectrum=Br_m)
+                        Bparallel_const=Bparallel_drive, Br_spectrum=Br_m, filter=sigma)
                 else if (bparallel_active) then
                     jpar_species(:, sp) = reconstruct_jpar(&
                         Kjphi_species(:, :, sp), KjB_species(:, :, sp), &
                         Phi_m, Br_const, L, M, r_out, &
                         KjBparallel=KjBparallel_species(:, :, sp), &
-                        Bparallel_const=Bparallel_drive)
+                        Bparallel_const=Bparallel_drive, filter=sigma)
                 else if (periodic_electromagnetic) then
                     jpar_species(:, sp) = reconstruct_jpar(&
                         Kjphi_species(:, :, sp), KjB_species(:, :, sp), &
-                        Phi_m, Br_const, L, M, r_out, Br_spectrum=Br_m)
+                        Phi_m, Br_const, L, M, r_out, Br_spectrum=Br_m, filter=sigma)
                 else
                     jpar_species(:, sp) = reconstruct_jpar(&
                         Kjphi_species(:, :, sp), KjB_species(:, :, sp), &
-                        Phi_m, Br_const, L, M, r_out)
+                        Phi_m, Br_const, L, M, r_out, filter=sigma)
                 end if
             end do
         end if
@@ -465,31 +485,33 @@ module rt_electrostatic_periodic_m
             if (bparallel_active .and. periodic_electromagnetic) then
                 jpar = reconstruct_jpar(Kjphi, KjB, Phi_m, Br_const, L, M, &
                     r_out, KjBparallel=KjBparallel, &
-                    Bparallel_const=Bparallel_drive, Br_spectrum=Br_m)
+                    Bparallel_const=Bparallel_drive, Br_spectrum=Br_m, filter=sigma)
             else if (bparallel_active) then
                 jpar = reconstruct_jpar(Kjphi, KjB, Phi_m, Br_const, L, M, &
                     r_out, KjBparallel=KjBparallel, &
-                    Bparallel_const=Bparallel_drive)
+                    Bparallel_const=Bparallel_drive, filter=sigma)
             else if (periodic_electromagnetic) then
                 jpar = reconstruct_jpar(Kjphi, KjB, Phi_m, Br_const, L, M, r_out, &
-                    Br_spectrum=Br_m)
+                    Br_spectrum=Br_m, filter=sigma)
             else
-                jpar = reconstruct_jpar(Kjphi, KjB, Phi_m, Br_const, L, M, r_out)
+                jpar = reconstruct_jpar(Kjphi, KjB, Phi_m, Br_const, L, M, r_out, &
+                    filter=sigma)
             end if
         end if
         if (present(jrad) .and. periodic_calculate_radial_current) then
             if (bparallel_active .and. periodic_electromagnetic) then
                 jrad = reconstruct_jrad(Kjrphi, KjrB, Phi_m, Br_const, L, M, r_out, &
                     KjrBparallel=KjrBparallel, Bparallel_const=Bparallel_drive, &
-                    Br_spectrum=Br_m)
+                    Br_spectrum=Br_m, filter=sigma)
             else if (bparallel_active) then
                 jrad = reconstruct_jrad(Kjrphi, KjrB, Phi_m, Br_const, L, M, r_out, &
-                    KjrBparallel=KjrBparallel, Bparallel_const=Bparallel_drive)
+                    KjrBparallel=KjrBparallel, Bparallel_const=Bparallel_drive, filter=sigma)
             else if (periodic_electromagnetic) then
                 jrad = reconstruct_jrad(Kjrphi, KjrB, Phi_m, Br_const, L, M, r_out, &
-                    Br_spectrum=Br_m)
+                    Br_spectrum=Br_m, filter=sigma)
             else
-                jrad = reconstruct_jrad(Kjrphi, KjrB, Phi_m, Br_const, L, M, r_out)
+                jrad = reconstruct_jrad(Kjrphi, KjrB, Phi_m, Br_const, L, M, r_out, &
+                    filter=sigma)
             end if
         end if
     end subroutine compute_periodic_delta_phi
@@ -823,6 +845,9 @@ module rt_electrostatic_periodic_m
         call calculate_MA_field(plasma, EBdat)
         call calculate_E_in_rsp_from_cyl(EBdat)
         if (periodic_calculate_ion_tensor) then
+            if (allocated(plasma%radial_metric)) then
+                error stop 'Periodic ion tensor does not support a host radial metric'
+            end if
             allocate(EBdat%D_ion(2, 2, size(dPhi)))
             EBdat%D_ion = 0.0_dp
             if (.not. turn_off_ions) then

@@ -6,34 +6,43 @@ function(add_fortran_test name)
 endfunction()
 
 add_executable(test_sparse.x test_sparse.f90)
-target_link_libraries(
-    test_sparse.x
-    PUBLIC sparse SuiteSparse::umfpack_wrappers SuiteSparse::umfpack
-)
-target_include_directories(test_sparse.x PUBLIC "${UMFPACK_INCLUDE_DIR}")
+target_link_libraries(test_sparse.x PUBLIC sparse)
 add_fortran_test(test_sparse)
 
 add_executable(test_sparse_oracle.x test_sparse_oracle.f90)
-target_link_libraries(
-    test_sparse_oracle.x
-    PRIVATE sparse SuiteSparse::umfpack_wrappers SuiteSparse::umfpack
-)
+target_link_libraries(test_sparse_oracle.x PRIVATE sparse)
 add_fortran_test(test_sparse_oracle)
 
-# Singular system must stop with an UMFPACK error (ERROR STOP, nonzero exit).
+# Singular system must stop with a native solver error (ERROR STOP, nonzero exit).
 # A normal return prints NO_ERROR_STOP and fails; a crash prints nothing and fails.
 add_executable(test_sparse_singular.x test_sparse_singular.f90)
-target_link_libraries(
-    test_sparse_singular.x
-    PRIVATE sparse SuiteSparse::umfpack_wrappers SuiteSparse::umfpack
-)
+target_link_libraries(test_sparse_singular.x PRIVATE sparse)
 add_test(NAME test_sparse_singular COMMAND test_sparse_singular.x)
 set_tests_properties(
     test_sparse_singular
     PROPERTIES
-        PASS_REGULAR_EXPRESSION "UMFPACK singular matrix"
+        PASS_REGULAR_EXPRESSION "Native sparse solve failed"
         FAIL_REGULAR_EXPRESSION "NO_ERROR_STOP"
 )
+
+add_executable(test_sparse_native.x test_sparse_native.f90)
+target_link_libraries(test_sparse_native.x PRIVATE sparse)
+add_fortran_test(test_sparse_native)
+set_tests_properties(test_sparse_native PROPERTIES LABELS "sparse;unit" TIMEOUT 10)
+foreach(
+    case
+    singular
+    invalid_iopt
+    invalid_column
+    method_change
+    invalid_method
+)
+    add_test(NAME test_sparse_native_${case} COMMAND test_sparse_native.x ${case})
+    set_tests_properties(
+        test_sparse_native_${case}
+        PROPERTIES WILL_FAIL TRUE LABELS "sparse;unit" TIMEOUT 10
+    )
+endforeach()
 
 # THE FOLLOWING TEST IS BROKEN, AS 'balance_conf.nml' IS NOT FOUND CORRECTLY
 # add_executable(test_D_one_over_nu.x test_D_one_over_nu.f90)
